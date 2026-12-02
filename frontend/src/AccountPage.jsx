@@ -1,260 +1,17 @@
 import { useEffect, useState } from 'react'
 import { AUTH_TOKEN_KEY } from './AuthDialog'
 import './AccountPage.css'
-import { QRCodeSVG } from 'qrcode.react'
+import BookingCard from './BookingCard'
+import { getBookingGroup } from './bookingStatus'
 
 const PAGE_SIZE = 5
 
 const FILTERS = [
   { id: 'upcoming', label: 'Предстоящие' },
+  { id: 'ongoing', label: 'Идут сейчас' },
   { id: 'past', label: 'Прошедшие' },
   { id: 'cancelled', label: 'Отменённые' },
 ]
-
-const STATUS_LABELS = {
-  active: 'Бронь оформлена',
-  cancel_requested: 'Ожидает отмены',
-  cancelled: 'Бронь отменена',
-  completed: 'Завершена',
-}
-
-function formatStart(value) {
-  return new Date(value).toLocaleString('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-function getBookingGroup(booking, now) {
-  if (booking.status === 'cancelled') return 'cancelled'
-
-  return new Date(booking.startsAt).getTime() > now
-    ? 'upcoming'
-    : 'past'
-}
-
-function BookingCard({ booking, group, onRequestCancellation }) {
-  const [showTicket, setShowTicket] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  const canCancel =
-    group === 'upcoming' &&
-    booking.status === 'active' &&
-    typeof onRequestCancellation === 'function'
-
-  const isPastActive =
-    group === 'past' && booking.status === 'active'
-
-  const displayStatus = isPastActive ? 'past' : booking.status
-
-  const statusLabel = isPastActive
-    ? 'Сеанс прошёл'
-    : STATUS_LABELS[booking.status] ||
-      booking.statusLabel ||
-      'Статус неизвестен'
-
-  async function requestCancellation() {
-    if (busy) return
-
-    setBusy(true)
-    setError('')
-
-    try {
-      await onRequestCancellation(booking.id)
-      setConfirming(false)
-    } catch {
-      setError('Не удалось отправить запрос на отмену. Попробуй ещё раз.')
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <article className="account-booking">
-      <div className="account-booking-top">
-        <span className="account-label">Бронь №{booking.id}</span>
-
-        <span
-          className={`account-status account-status-${displayStatus}`}
-        >
-          {statusLabel}
-        </span>
-      </div>
-
-      <h3>{booking.movieTitle}</h3>
-
-      {Number.isFinite(booking.totalPrice) && (
-        <p>
-          Стоимость билетов:{' '}
-          <strong>
-            {booking.totalPrice.toLocaleString('ru-RU')} ₽
-          </strong>
-        </p>
-      )}
-
-      <p>
-        <time dateTime={booking.startsAt}>
-          {formatStart(booking.startsAt)}
-        </time>
-        {' · '}
-        {booking.hallName}
-      </p>
-
-      <p className="muted">
-        {booking.seats
-          .map((seat) => `Ряд ${seat.row}, место ${seat.number}`)
-          .join(' · ')}
-      </p>
-
-      {group === 'past' && (
-        <p className="muted">Сеанс уже начался или завершился.</p>
-      )}
-
-      {booking.status === 'cancel_requested' && (
-        <p className="muted">
-          Запрос на отмену отправлен администратору.
-          До подтверждения отмены места остаются за тобой.
-        </p>
-      )}
-
-      {booking.ticketCode && (
-        <div className="account-ticket">
-          <button
-            type="button"
-            className="button button-outline"
-            aria-expanded={showTicket}
-            aria-controls={`ticket-${booking.id}`}
-            onClick={() => setShowTicket((value) => !value)}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3" width="6" height="6" />
-              <rect x="15" y="3" width="6" height="6" />
-              <rect x="3" y="15" width="6" height="6" />
-              <path d="M15 15h3v3h3v3h-6v-3M21 12v3M12 3v9H3" />
-            </svg>
-
-            {showTicket ? 'Скрыть QR-код' : 'Показать QR-код'}
-          </button>
-
-          {showTicket && (
-            <div
-              id={`ticket-${booking.id}`}
-              className="account-ticket-details"
-            >
-              <p>
-                <strong>Код бронирования №{booking.id}</strong>
-              </p>
-
-              {booking.status === 'cancelled' ? (
-                <p className="muted">
-                  Бронь отменена. Код сохранён для истории.
-                </p>
-              ) : group === 'past' || booking.status === 'completed' ? (
-                <p className="muted">
-                  Архивное бронирование.
-                </p>
-              ) : (
-                <p className="muted">
-                  Покажите код сотруднику кинотеатра.
-                </p>
-              )}
-
-              <div className="account-ticket-qr">
-                <QRCodeSVG
-                  value={booking.ticketCode}
-                  size={208}
-                  level="M"
-                  marginSize={4}
-                  title={`Код бронирования №${booking.id}`}
-                />
-              </div>
-
-              <code className="account-ticket-code">
-                {booking.ticketCode}
-              </code>
-            </div>
-          )}
-        </div>
-      )}
-
-      {group === 'upcoming' &&
-        booking.status === 'active' &&
-        typeof onRequestCancellation !== 'function' && (
-          <div className="account-cancel">
-            <button
-              type="button"
-              className="button button-outline"
-              disabled
-              aria-describedby={`cancel-unavailable-${booking.id}`}
-            >
-              Запросить отмену
-            </button>
-
-            <p
-              id={`cancel-unavailable-${booking.id}`}
-              className="muted"
-            >
-              Запрос отмены временно недоступен.
-            </p>
-          </div>
-        )}
-
-      {canCancel && (
-        confirming ? (
-          <div className="account-cancel">
-            <p>Отправить запрос на отмену брони №{booking.id}?</p>
-
-            <div className="account-actions">
-              <button
-                type="button"
-                className="button button-outline"
-                disabled={busy}
-                onClick={() => {
-                  setConfirming(false)
-                  setError('')
-                }}
-              >
-                Оставить бронь
-              </button>
-
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={busy}
-                onClick={requestCancellation}
-              >
-                {busy ? 'Отправляем…' : 'Запросить отмену'}
-              </button>
-            </div>
-
-            {error && <p role="alert">{error}</p>}
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="button button-outline account-cancel-button"
-            onClick={() => setConfirming(true)}
-          >
-            Отменить бронь
-          </button>
-        )
-      )}
-    </article>
-  )
-}
 
 export default function AccountPage({
   user,
@@ -268,6 +25,12 @@ export default function AccountPage({
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -306,6 +69,9 @@ export default function AccountPage({
           !data.every((booking) =>
             booking.id != null &&
             typeof booking.movie_title === 'string' &&
+            Number.isFinite(Date.parse(booking.starts_at)) &&
+            Number.isFinite(Date.parse(booking.end_at)) &&
+            Date.parse(booking.end_at) > Date.parse(booking.starts_at) &&
             Array.isArray(booking.seats)
           )
         ) {
@@ -317,6 +83,7 @@ export default function AccountPage({
           totalPrice: booking.total_price,
           movieTitle: booking.movie_title,
           startsAt: booking.starts_at,
+          endsAt: booking.end_at,
           hallName: booking.hall_name,
           status: booking.status,
           ticketCode: booking.ticket_code,
@@ -352,7 +119,6 @@ export default function AccountPage({
   const bookingsAvailable = Array.isArray(serverBookings)
   const allBookings = bookingsAvailable ? serverBookings : []
 
-  const now = Date.now()
   const query = search.trim().toLowerCase()
 
   const filteredBookings = allBookings
@@ -368,7 +134,9 @@ export default function AccountPage({
         new Date(first.startsAt).getTime() -
         new Date(second.startsAt).getTime()
 
-      return filter === 'upcoming' ? difference : -difference
+      return filter === 'past' || filter === 'cancelled'
+        ? -difference
+        : difference
     })
 
   const visibleBookings = filteredBookings.slice(0, visibleCount)
