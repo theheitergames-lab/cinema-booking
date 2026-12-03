@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import './ScreeningPicker.css'
 
 export default function ScreeningPicker({
   movieId,
@@ -86,24 +87,85 @@ export default function ScreeningPicker({
       ) : (
         <div className="screening-list">
           {current.data.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="screening-button"
-              onClick={() =>
-                onSelectScreening({
-                  ...item,
-                  startsAt: item.starts_at,
-                  hall: item.hall_name,
-                })
-              }
-            >
-              <strong>{item.starts_at.slice(11, 16)}</strong>
-              <span>{item.hall_name}</span>
-            </button>
+            <ScreeningButton
+              key={`${query}:${item.id}`}
+              screening={item}
+              onSelect={onSelectScreening}
+            />
           ))}
         </div>
       )}
     </section>
+  )
+}
+
+function ScreeningButton({ screening, onSelect }) {
+  const [availability, setAvailability] = useState(null)
+
+  useEffect(() => {
+    const controller = new AbortController()
+
+    async function loadAvailability() {
+      try {
+        const response = await fetch(`/api/screenings/${screening.id}/seats`, {
+          signal: controller.signal,
+        })
+        if (!response.ok) throw new Error('Не удалось загрузить места.')
+
+        const seats = await response.json()
+        if (
+          !Array.isArray(seats) ||
+          !seats.every((seat) => typeof seat?.is_occupied === 'boolean')
+        ) {
+          throw new Error('Формат мест отличается от ожидаемого.')
+        }
+
+        if (!controller.signal.aborted) {
+          setAvailability({
+            free: seats.filter((seat) => !seat.is_occupied).length,
+          })
+        }
+      } catch {
+        if (!controller.signal.aborted) setAvailability({ error: true })
+      }
+    }
+
+    loadAvailability()
+    return () => controller.abort()
+  }, [screening.id])
+
+  const soldOut = availability?.free === 0
+  const price = screening.price
+  const priceLabel = Number.isFinite(price) && price >= 0
+    ? `${price.toLocaleString('ru-RU')} ₽`
+    : 'Цена не указана'
+  const availabilityLabel = !availability
+    ? 'Загружаем места…'
+    : availability.error
+      ? 'Количество мест недоступно'
+      : soldOut
+        ? 'Мест нет'
+        : `Свободных мест: ${availability.free}`
+
+  return (
+    <button
+      type="button"
+      className="screening-button screening-option"
+      disabled={soldOut}
+      onClick={() => onSelect({
+        ...screening,
+        startsAt: screening.starts_at,
+        hall: screening.hall_name,
+      })}
+    >
+      <span className="screening-option__details">
+        <strong>{screening.starts_at.slice(11, 16)}</strong>
+        <span>{screening.hall_name}</span>
+      </span>
+      <span className="screening-option__details screening-option__summary">
+        <strong>{priceLabel}</strong>
+        <span aria-live="polite">{availabilityLabel}</span>
+      </span>
+    </button>
   )
 }
