@@ -85,23 +85,35 @@ export default function ScreeningPicker({
         <p>На этот день доступных сеансов нет.</p>
       ) : (
         <div className="screening-list">
-          {current.data.map((item) => (
-            <button
-              key={item.id}
-              type="button"
-              className="screening-button"
-              onClick={() =>
-                onSelectScreening({
-                  ...item,
-                  startsAt: item.starts_at,
-                  hall: item.hall_name,
-                })
-              }
-            >
-              <strong>{item.starts_at.slice(11, 16)}</strong>
-              <span>{item.hall_name}</span>
-            </button>
-          ))}
+          {current.data.map((item) => {
+            // Сервер присылает число свободных мест для каждого сеанса.
+            const soldOut = item.free_seats === 0
+
+            return (
+              <button
+                key={item.id}
+                type="button"
+                className={`screening-button${soldOut ? ' is-sold-out' : ''}`}
+                disabled={soldOut}
+                onClick={() =>
+                  onSelectScreening({
+                    ...item,
+                    startsAt: item.starts_at,
+                    hall: item.hall_name,
+                  })
+                }
+              >
+                <strong>{item.starts_at.slice(11, 16)}</strong>
+                <span>{item.hall_name}</span>
+                <span>{item.price} ₽</span>
+                <span className="screening-seats">
+                  {soldOut
+                    ? 'Мест нет'
+                    : `Свободно: ${item.free_seats} из ${item.total_seats}`}
+                </span>
+              </button>
+            )
+          })}
         </div>
       )}
     </section>

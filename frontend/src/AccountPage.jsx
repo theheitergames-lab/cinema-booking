@@ -11,11 +11,18 @@ const FILTERS = [
   { id: 'cancelled', label: 'Отменённые' },
 ]
 
+// Статусы брони на сервере: active, cancelled, completed.
 const STATUS_LABELS = {
   active: 'Бронь оформлена',
-  cancel_requested: 'Ожидает отмены',
   cancelled: 'Бронь отменена',
   completed: 'Завершена',
+}
+
+// Состояние сеанса по времени: ещё не начался, идёт или уже закончился.
+function getSessionState(booking, now) {
+  if (new Date(booking.startsAt).getTime() > now) return 'upcoming'
+  if (new Date(booking.endAt).getTime() > now) return 'ongoing'
+  return 'finished'
 }
 
 function formatStart(value) {
@@ -28,47 +35,74 @@ function formatStart(value) {
   })
 }
 
+// Вкладки кабинета: идущий сеанс остаётся в «Предстоящих», пока не закончится.
 function getBookingGroup(booking, now) {
   if (booking.status === 'cancelled') return 'cancelled'
+  if (booking.status === 'completed') return 'past'
 
-  return new Date(booking.startsAt).getTime() > now
-    ? 'upcoming'
-    : 'past'
+  return getSessionState(booking, now) === 'finished' ? 'past' : 'upcoming'
 }
 
-function BookingCard({ booking, group, onRequestCancellation }) {
+// PATCH /bookings/{id}/cancel — сервер отменяет бронь сразу и освобождает места.
+async function cancelBooking(bookingId) {
+  const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
+
+  const response = await fetch(`/api/bookings/${bookingId}/cancel`, {
+    method: 'PATCH',
+    headers: { Authorization: `Bearer ${token}` },
+  })
+
+  const data = await response.json().catch(() => null)
+
+  if (!response.ok) {
+    throw new Error(
+      typeof data?.detail === 'string'
+        ? data.detail
+        : 'Не удалось отменить бронь. Попробуй ещё раз.'
+    )
+  }
+
+  return data
+}
+
+function BookingCard({ booking, now, onCancelled }) {
   const [showTicket, setShowTicket] = useState(false)
   const [confirming, setConfirming] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const canCancel =
-    group === 'upcoming' &&
-    booking.status === 'active' &&
-    typeof onRequestCancellation === 'function'
+  const session = getSessionState(booking, now)
+  const isActive = booking.status === 'active'
 
-  const isPastActive =
-    group === 'past' && booking.status === 'active'
+  // Отменить можно только активную бронь до начала сеанса (как на сервере).
+  const canCancel = isActive && session === 'upcoming'
 
-  const displayStatus = isPastActive ? 'past' : booking.status
+  let displayStatus = booking.status
+  let statusLabel = STATUS_LABELS[booking.status] || 'Статус неизвестен'
 
-  const statusLabel = isPastActive
-    ? 'Сеанс прошёл'
-    : STATUS_LABELS[booking.status] ||
-      booking.statusLabel ||
-      'Статус неизвестен'
+  if (isActive && session === 'ongoing') {
+    displayStatus = 'ongoing'
+    statusLabel = 'Сеанс идёт'
+  } else if (isActive && session === 'finished') {
+    displayStatus = 'past'
+    statusLabel = 'Сеанс завершён'
+  }
 
-  async function requestCancellation() {
+  const isArchived =
+    booking.status === 'completed' || session === 'finished'
+
+  async function confirmCancellation() {
     if (busy) return
 
     setBusy(true)
     setError('')
 
     try {
-      await onRequestCancellation(booking.id)
+      const result = await cancelBooking(booking.id)
       setConfirming(false)
-    } catch {
-      setError('Не удалось отправить запрос на отмену. Попробуй ещё раз.')
+      onCancelled(booking.id, result.status)
+    } catch (cancelError) {
+      setError(cancelError.message)
     } finally {
       setBusy(false)
     }
@@ -111,15 +145,14 @@ function BookingCard({ booking, group, onRequestCancellation }) {
           .join(' · ')}
       </p>
 
-      {group === 'past' && (
-        <p className="muted">Сеанс уже начался или завершился.</p>
+      {isActive && session === 'ongoing' && (
+        <p className="muted">
+          Сеанс уже начался. Отменить бронь больше нельзя.
+        </p>
       )}
 
-      {booking.status === 'cancel_requested' && (
-        <p className="muted">
-          Запрос на отмену отправлен администратору.
-          До подтверждения отмены места остаются за тобой.
-        </p>
+      {isActive && session === 'finished' && (
+        <p className="muted">Сеанс завершился.</p>
       )}
 
       {booking.ticketCode && (
@@ -162,7 +195,7 @@ function BookingCard({ booking, group, onRequestCancellation }) {
                 <p className="muted">
                   Бронь отменена. Код сохранён для истории.
                 </p>
-              ) : group === 'past' || booking.status === 'completed' ? (
+              ) : isArchived ? (
                 <p className="muted">
                   Архивное бронирование.
                 </p>
@@ -190,32 +223,13 @@ function BookingCard({ booking, group, onRequestCancellation }) {
         </div>
       )}
 
-      {group === 'upcoming' &&
-        booking.status === 'active' &&
-        typeof onRequestCancellation !== 'function' && (
-          <div className="account-cancel">
-            <button
-              type="button"
-              className="button button-outline"
-              disabled
-              aria-describedby={`cancel-unavailable-${booking.id}`}
-            >
-              Запросить отмену
-            </button>
-
-            <p
-              id={`cancel-unavailable-${booking.id}`}
-              className="muted"
-            >
-              Запрос отмены временно недоступен.
-            </p>
-          </div>
-        )}
-
       {canCancel && (
         confirming ? (
           <div className="account-cancel">
-            <p>Отправить запрос на отмену брони №{booking.id}?</p>
+            <p>
+              Отменить бронь №{booking.id}? Места сразу освободятся,
+              вернуть бронь будет нельзя.
+            </p>
 
             <div className="account-actions">
               <button
@@ -234,9 +248,9 @@ function BookingCard({ booking, group, onRequestCancellation }) {
                 type="button"
                 className="button button-primary"
                 disabled={busy}
-                onClick={requestCancellation}
+                onClick={confirmCancellation}
               >
-                {busy ? 'Отправляем…' : 'Запросить отмену'}
+                {busy ? 'Отменяем…' : 'Да, отменить'}
               </button>
             </div>
 
@@ -256,11 +270,7 @@ function BookingCard({ booking, group, onRequestCancellation }) {
   )
 }
 
-export default function AccountPage({
-  user,
-  onRequestCancellation,
-  onGoToAfisha,
-}) {
+export default function AccountPage({ user, onGoToAfisha }) {
   const [filter, setFilter] = useState('upcoming')
   const [search, setSearch] = useState('')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
@@ -317,6 +327,7 @@ export default function AccountPage({
           totalPrice: booking.total_price,
           movieTitle: booking.movie_title,
           startsAt: booking.starts_at,
+          endAt: booking.end_at,
           hallName: booking.hall_name,
           status: booking.status,
           ticketCode: booking.ticket_code,
@@ -372,6 +383,15 @@ export default function AccountPage({
     })
 
   const visibleBookings = filteredBookings.slice(0, visibleCount)
+
+  // После отмены сразу показываем новый статус, не перезагружая страницу.
+  function markCancelled(bookingId, status) {
+    setServerBookings((bookings) =>
+      bookings.map((booking) =>
+        booking.id === bookingId ? { ...booking, status } : booking
+      )
+    )
+  }
 
   function selectFilter(value) {
     setFilter(value)
@@ -508,8 +528,8 @@ export default function AccountPage({
                     <BookingCard
                       key={booking.id}
                       booking={booking}
-                      group={getBookingGroup(booking, now)}
-                      onRequestCancellation={onRequestCancellation}
+                      now={now}
+                      onCancelled={markCancelled}
                     />
                   ))}
                 </div>
