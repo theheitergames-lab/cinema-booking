@@ -6,6 +6,31 @@ import {
   AUTH_CHANGED_EVENT,
 } from './AuthDialog'
 
+// GET /screenings/{id}/seats — схема зала с занятостью мест.
+async function fetchSeats(screeningId, signal) {
+  const response = await fetch(`/api/screenings/${screeningId}/seats`, {
+    signal,
+  })
+
+  if (!response.ok) {
+    throw new Error(`Не удалось загрузить места (${response.status}).`)
+  }
+
+  const data = await response.json()
+  if (!Array.isArray(data) || !data.every(seat =>
+    seat.id != null &&
+    Number.isInteger(seat.row_number) &&
+    Number.isInteger(seat.seat_number) &&
+    typeof seat.is_occupied === 'boolean'
+  )) {
+    throw new Error('Формат мест отличается от ожидаемого.')
+  }
+
+  return data.sort((a, b) =>
+    a.row_number - b.row_number || a.seat_number - b.seat_number
+  )
+}
+
 export default function SeatMap({
   screening,
   movieTitle,
@@ -18,34 +43,15 @@ export default function SeatMap({
   const [selectedIds, setSelectedIds] = useState([])
   const [showReview, setShowReview] = useState(false)
   const [reload, setReload] = useState(0)
+  // Места, которые успел занять кто-то другой, пока мы оформляли бронь.
+  const [takenIds, setTakenIds] = useState([])
 
   useEffect(() => {
     const controller = new AbortController()
 
     async function loadSeats() {
       try {
-        const response = await fetch(
-          `/api/screenings/${screening.id}/seats`,
-          { signal: controller.signal }
-        )
-
-        if (!response.ok) {
-          throw new Error(`Не удалось загрузить места (${response.status}).`)
-        }
-
-        const data = await response.json()
-        if (!Array.isArray(data) || !data.every(seat =>
-          seat.id != null &&
-          Number.isInteger(seat.row_number) &&
-          Number.isInteger(seat.seat_number) &&
-          typeof seat.is_occupied === 'boolean'
-        )) {
-          throw new Error('Формат мест отличается от ожидаемого.')
-        }
-
-        data.sort((a, b) =>
-          a.row_number - b.row_number || a.seat_number - b.seat_number
-        )
+        const data = await fetchSeats(screening.id, controller.signal)
 
         if (!controller.signal.aborted) {
           const availableIds = new Set(
@@ -106,9 +112,8 @@ export default function SeatMap({
   }
 
   if (response.status === 409) {
-    throw new Error(
-      'Одно из мест уже занято. Нажмите «Изменить места» и выберите другие.'
-    )
+    await showConflict(seatIds)
+    throw new Error('Одно из выбранных мест уже занято.')
   }
 
   const data = await response.json().catch(() => null)
@@ -130,6 +135,27 @@ export default function SeatMap({
   return data
 }
 
+  // Сервер ответил 409: обновляем схему, показываем занятые места
+  // и оставляем выбранными те, что ещё свободны.
+  async function showConflict(seatIds) {
+    let freshSeats
+
+    try {
+      freshSeats = await fetchSeats(screening.id)
+    } catch {
+      return // Оставляем ошибку на экране оформления: схема не обновилась.
+    }
+
+    const occupied = new Set(
+      freshSeats.filter((seat) => seat.is_occupied).map((seat) => seat.id)
+    )
+
+    setSeats(freshSeats)
+    setTakenIds(seatIds.filter((id) => occupied.has(id)))
+    setSelectedIds(seatIds.filter((id) => !occupied.has(id)))
+    setShowReview(false)
+  }
+
   function toggleSeat(id) {
     setSelectedIds(previous =>
       previous.includes(id)
@@ -145,6 +171,7 @@ export default function SeatMap({
   const rows = [...new Set(seats.map(seat => seat.row_number))]
   const selectedSeats = seats.filter(seat => selectedIds.includes(seat.id))
   const occupiedCount = seats.filter(seat => seat.is_occupied).length
+  const takenSeats = seats.filter(seat => takenIds.includes(seat.id))
 
   if (showReview) {
     return (
@@ -162,6 +189,7 @@ export default function SeatMap({
           setShowReview(false)
           setSeats(null)
           setError('')
+          setTakenIds([])
           setReload((value) => value + 1)
         }}
         onBookingDone={onBookingDone}
@@ -176,6 +204,19 @@ export default function SeatMap({
         Свободно: {seats.length - occupiedCount} из {seats.length}
       </p>
 
+      {takenSeats.length > 0 && (
+        <p className="seat-conflict" role="alert">
+          Пока вы оформляли бронь, эти места заняли:{' '}
+          {takenSeats
+            .map(seat => `ряд ${seat.row_number}, место ${seat.seat_number}`)
+            .join('; ')}
+          .{' '}
+          {selectedIds.length > 0
+            ? 'Остальные выбранные места сохранены.'
+            : 'Выберите другие места.'}
+        </p>
+      )}
+
       <div className="cinema-screen">Экран</div>
 
       {rows.map(row => (
@@ -186,7 +227,7 @@ export default function SeatMap({
             <button
               key={seat.id}
               type="button"
-              className="seat"
+              className={`seat${takenIds.includes(seat.id) ? ' seat-taken' : ''}`}
               disabled={seat.is_occupied}
               aria-pressed={selectedIds.includes(seat.id)}
               aria-label={`Ряд ${row}, место ${seat.seat_number}${

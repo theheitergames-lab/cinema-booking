@@ -499,6 +499,20 @@ h2 {
   color: white;
 }
 
+.screening-seats {
+  margin-left: auto;
+}
+
+.screening-button.is-sold-out {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.screening-button.is-sold-out:hover {
+  border-color: var(--border);
+  background: transparent;
+}
+
 
 /* Выбор мест */
 

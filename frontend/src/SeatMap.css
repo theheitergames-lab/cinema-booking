@@ -59,6 +59,21 @@
   text-decoration: line-through;
 }
 
+/* Место, которое заняли, пока зритель оформлял бронь */
+.seat.seat-taken:disabled {
+  border-color: #e5d7a8;
+  color: #e5d7a8;
+}
+
+.seat-conflict {
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  border: 1px solid #625837;
+  border-radius: 6px;
+  background: #302b1d;
+  color: #e5d7a8;
+}
+
 .seat-legend {
   margin-top: 16px;
   color: var(--muted);

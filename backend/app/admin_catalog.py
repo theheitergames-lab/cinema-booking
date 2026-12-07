@@ -230,7 +230,10 @@ def update_hall(hall_id: int, data: HallUpdate):
                     "SELECT 1 FROM screenings WHERE hall_id = %s LIMIT 1", (hall_id,)
                 ).fetchone()
                 if scheduled:
-                    raise HTTPException(status_code=409, detail="В зале есть сеансы, схема мест используется")
+                    raise HTTPException(status_code=409, detail=(
+                        "Нельзя изменить схему мест: у зала есть сеансы в расписании. "
+                        "Можно поменять только название"
+                    ))
                 conn.execute(
                     "DELETE FROM seats WHERE hall_id = %s AND (row_number > %s OR seat_number > %s)",
                     (hall_id, data.rows, data.seats_per_row),
@@ -246,7 +249,10 @@ def delete_hall(hall_id: int):
         try:
             deleted = conn.execute("DELETE FROM halls WHERE id = %s", (hall_id,))
         except ForeignKeyViolation:
-            raise HTTPException(status_code=409, detail="У зала есть сеансы")
+            raise HTTPException(status_code=409, detail=(
+                "Нельзя удалить зал: он связан с расписанием сеансов "
+                "(в том числе прошедших). Можно изменить его название"
+            ))
         if deleted.rowcount == 0:
             raise HTTPException(status_code=404, detail="Зал не найден")
     return Response(status_code=204)

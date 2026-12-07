@@ -208,11 +208,6 @@
   background: #193126;
 }
 
-.admin-status-cancel_requested {
-  color: #e5d7a8;
-  border-color: #625837;
-  background: #302b1d;
-}
 
 .admin-status-cancelled {
   color: var(--muted);

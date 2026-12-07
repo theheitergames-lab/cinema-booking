@@ -21,6 +21,10 @@ class Screening(BaseModel):
     end_at: datetime.datetime
     price: int
 
+class ScreeningListItem(Screening):
+    total_seats: int
+    free_seats: int
+
 class Seat(BaseModel):
     id: int
     row_number: int
