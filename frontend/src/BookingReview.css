@@ -1,0 +1,44 @@
+.booking-review .booking-price {
+  width: 100%;
+  max-width: 440px;
+  box-sizing: border-box;
+  margin: 24px 0 16px;
+  padding: 20px;
+  background: #191919;
+  border: 1px solid #333;
+  border-radius: 12px;
+}
+
+.booking-price-details {
+  margin: 0;
+}
+
+.booking-price-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px 20px;
+  line-height: 1.5;
+}
+
+.booking-price-row dd {
+  margin: 0 0 0 auto;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.booking-price-total {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid #383838;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.booking-review .booking-price-note {
+  margin: 14px 0 0;
+  color: #b8b8b8;
+  font-size: 14px;
+  line-height: 1.5;
+}
