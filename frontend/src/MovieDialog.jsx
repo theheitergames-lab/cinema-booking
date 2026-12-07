@@ -1,10 +1,20 @@
+import { useState } from 'react'
+import ScreeningEditor from './ScreeningEditor'
 import ScreeningPicker from './ScreeningPicker'
 
-export default function MovieDialog({ movie, date, hidden, onClose, onSelectScreening }) {
+export default function MovieDialog({
+  movie, date, hidden, onClose, onSelectScreening, user, authStatus, onScheduleChange,
+}) {
+  const [editing, setEditing] = useState(null)
+  const [refreshKey, setRefreshKey] = useState(0)
+  const [notice, setNotice] = useState('')
+  const isAdmin = user?.role === 'admin'
+
   return (
+    <>
     <div
       className="modal-backdrop"
-      hidden={hidden}
+      hidden={hidden || (isAdmin && editing !== null)}
     >
       <section
         className="movie-modal"
@@ -41,13 +51,40 @@ export default function MovieDialog({ movie, date, hidden, onClose, onSelectScre
             .join(' · ')}
         </p>
 
+        {notice && <p role="status">{notice}</p>}
+
         <ScreeningPicker
           key={`${movie.id}:${date}`}
           movieId={movie.id}
           initialDate={date}
-          onSelectScreening={onSelectScreening}
+          refreshKey={refreshKey}
+          isAdmin={isAdmin}
+          selectionDisabled={authStatus === 'loading' || authStatus === 'error'}
+          onSelectScreening={(screening) => {
+            setNotice('')
+            if (isAdmin) setEditing(screening)
+            else onSelectScreening(screening)
+          }}
         />
       </section>
     </div>
+    {isAdmin && editing && (
+      <ScreeningEditor
+        key={editing.id}
+        movie={movie}
+        screening={editing}
+        onClose={() => {
+          setEditing(null)
+          setRefreshKey((value) => value + 1)
+        }}
+        onSaved={(saved) => {
+          setEditing(null)
+          setNotice(`Сеанс сохранён: ${new Date(saved.starts_at).toLocaleString('ru-RU')}.`)
+          setRefreshKey((value) => value + 1)
+          onScheduleChange()
+        }}
+      />
+    )}
+    </>
   )
 }

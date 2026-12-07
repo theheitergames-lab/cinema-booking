@@ -5,6 +5,9 @@ export default function ScreeningPicker({
   movieId,
   initialDate,
   onSelectScreening,
+  refreshKey = 0,
+  isAdmin = false,
+  selectionDisabled = false,
 }) {
   const [selectedDay, setSelectedDay] = useState(initialDate)
   const [result, setResult] = useState(null)
@@ -47,11 +50,11 @@ export default function ScreeningPicker({
         }
 
         if (!controller.signal.aborted) {
-          setResult({ query, data })
+          setResult({ query, refreshKey, data })
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setResult({ query, error: error.message })
+          setResult({ query, refreshKey, error: error.message })
         }
       }
     }
@@ -59,9 +62,9 @@ export default function ScreeningPicker({
     loadScreenings()
 
     return () => controller.abort()
-  }, [query, selectedDay])
+  }, [query, selectedDay, refreshKey])
 
-  const current = result?.query === query ? result : null
+  const current = result?.query === query && result.refreshKey === refreshKey ? result : null
 
   return (
     <section className="demo-note movie-schedule">
@@ -75,6 +78,7 @@ export default function ScreeningPicker({
       />
 
       <h3>Сеансы</h3>
+      {isAdmin && <p className="muted">Выберите сеанс для редактирования.</p>}
 
       {!selectedDay ? (
         <p>Выбери дату.</p>
@@ -88,8 +92,10 @@ export default function ScreeningPicker({
         <div className="screening-list">
           {current.data.map((item) => (
             <ScreeningButton
-              key={`${query}:${item.id}`}
+              key={`${query}:${refreshKey}:${item.id}`}
               screening={item}
+              isAdmin={isAdmin}
+              selectionDisabled={selectionDisabled}
               onSelect={onSelectScreening}
             />
           ))}
@@ -99,7 +105,7 @@ export default function ScreeningPicker({
   )
 }
 
-function ScreeningButton({ screening, onSelect }) {
+function ScreeningButton({ screening, onSelect, isAdmin, selectionDisabled }) {
   const [availability, setAvailability] = useState(null)
 
   useEffect(() => {
@@ -151,7 +157,7 @@ function ScreeningButton({ screening, onSelect }) {
     <button
       type="button"
       className="screening-button screening-option"
-      disabled={soldOut}
+      disabled={selectionDisabled || (soldOut && !isAdmin)}
       onClick={() => onSelect({
         ...screening,
         startsAt: screening.starts_at,

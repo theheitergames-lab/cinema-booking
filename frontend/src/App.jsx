@@ -26,6 +26,7 @@ function getToday() {
 
 function App() {
   const [movies, setMovies] = useState([])
+  const [scheduleVersion, setScheduleVersion] = useState(0)
   const [moviesStatus, setMoviesStatus] = useState('loading')
   const [selectedDate, setSelectedDate] = useState(getToday)
   const [selectedMovie, setSelectedMovie] = useState(null)
@@ -48,6 +49,7 @@ function App() {
       const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
 
       setUser(null)
+      setActiveScreening(null)
       setPage('home')
 
       if (!token) {
@@ -142,7 +144,7 @@ function App() {
     loadMovies()
 
     return () => controller.abort()
-  }, [page])
+  }, [page, scheduleVersion])
 
   useEffect(() => {
     if (page !== 'home' || !scrollTarget) return
@@ -353,6 +355,9 @@ function App() {
 
           {selectedMovie && (
             <MovieDialog
+              user={user}
+              authStatus={authStatus}
+              onScheduleChange={() => setScheduleVersion((value) => value + 1)}
               movie={selectedMovie}
               date={selectedDate || getToday()}
               hidden={activeScreening !== null}
@@ -361,7 +366,7 @@ function App() {
             />
           )}
 
-          {activeScreening && selectedMovie && (
+          {activeScreening && selectedMovie && user?.role !== 'admin' && (
             <SeatSelectionPage
               movie={selectedMovie}
               screening={activeScreening}
