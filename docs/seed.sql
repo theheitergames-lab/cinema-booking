@@ -239,3 +239,22 @@ SELECT 5, id FROM seats
 WHERE hall_id = 1
   AND row_number = 2
   AND seat_number = 4;
+
+
+-- ---------- Заявка на отмену ----------
+
+-- Бронь 6: Иван, ряд 4, место 7 на первый сеанс послезавтра в Зале 1.
+-- Зритель запросил отмену, администратор ещё не подтвердил,
+-- поэтому место на схеме зала по-прежнему занято.
+INSERT INTO bookings (user_id, screening_id, status)
+SELECT 2, s.id, 'cancel_requested'
+FROM screenings s
+WHERE s.hall_id = 1 AND s.starts_at::date = current_date + 2
+ORDER BY s.starts_at
+LIMIT 1;
+
+INSERT INTO booking_seats (booking_id, seat_id)
+SELECT 6, id FROM seats
+WHERE hall_id = 1
+  AND row_number = 4
+  AND seat_number = 7;

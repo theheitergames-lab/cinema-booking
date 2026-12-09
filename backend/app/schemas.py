@@ -1,7 +1,12 @@
 import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field, computed_field
+
+# active — бронь действует; cancel_requested — зритель попросил отмену, места
+# по-прежнему заняты до решения администратора; cancelled и completed — итоговые.
+BookingStatus = Literal["active", "cancel_requested", "cancelled", "completed"]
 
 class Movie(BaseModel):
     id: int
@@ -59,7 +64,7 @@ class Booking(BaseModel):
     user_id: int
     screening_id: int
     created_at: datetime.datetime
-    status: str
+    status: BookingStatus
     ticket_code: UUID
     price_per_seat: int
     seat_ids: list[int]
@@ -82,7 +87,7 @@ class BookingListItem(BaseModel):
     hall_name: str
     starts_at: datetime.datetime
     end_at: datetime.datetime
-    status: str
+    status: BookingStatus
     ticket_code: UUID
     price_per_seat: int
     seats: list[BookingSeat]
@@ -94,4 +99,4 @@ class BookingListItem(BaseModel):
 
 class BookingStatusResponse(BaseModel):
     id: int
-    status: str
+    status: BookingStatus

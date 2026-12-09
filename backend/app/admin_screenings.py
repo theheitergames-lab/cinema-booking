@@ -27,6 +27,7 @@ class ScreeningCreate(BaseModel):
 class ScreeningUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    hall_id: int | None = Field(default=None, gt=0, le=2147483647)
     starts_at: NaiveDatetime | None = None
     price: int | None = Field(default=None, ge=0, le=2147483647)
 
@@ -44,7 +45,8 @@ SCREENING_DETAILS = """
            (SELECT count(DISTINCT bs.seat_id)
             FROM bookings b
             JOIN booking_seats bs ON bs.booking_id = b.id
-            WHERE b.screening_id = s.id AND b.status IN ('active', 'completed')
+            WHERE b.screening_id = s.id
+              AND b.status IN ('active', 'cancel_requested', 'completed')
            ) AS occupied_seats
     FROM screenings s
     JOIN movies m ON m.id = s.movie_id
@@ -55,7 +57,7 @@ SCREENING_DETAILS = """
 def get_future_screening(conn, screening_id):
     screening = conn.execute(
         """
-        SELECT movie_id, hall_id,
+        SELECT movie_id, hall_id, starts_at,
                starts_at > statement_timestamp()::timestamp AS is_future
         FROM screenings WHERE id = %s FOR UPDATE
         """,
@@ -144,23 +146,56 @@ def create_screening(data: ScreeningCreate):
 
 @router.patch("/{screening_id}", response_model=AdminScreening)
 def update_screening(screening_id: int, data: ScreeningUpdate):
-    if data.starts_at is None and data.price is None:
-        raise HTTPException(422, "Укажите новое время начала или цену")
+    if data.hall_id is None and data.starts_at is None and data.price is None:
+        raise HTTPException(422, "Укажите новый зал, время начала или цену")
+    # Все проверки идут до единственного UPDATE в одной транзакции:
+    # при любой ошибке не сохраняется ни время, ни цена, ни зал.
     with get_connection() as conn:
         conn.execute("LOCK TABLE screenings IN SHARE ROW EXCLUSIVE MODE")
         screening = get_future_screening(conn, screening_id)
-        if data.starts_at is not None:
+        hall_id = data.hall_id if data.hall_id is not None else screening["hall_id"]
+        starts_at = data.starts_at if data.starts_at is not None else screening["starts_at"]
+        end_at = None
+
+        if hall_id != screening["hall_id"]:
+            hall = conn.execute(
+                "SELECT id FROM halls WHERE id = %s FOR KEY SHARE", (hall_id,)
+            ).fetchone()
+            if hall is None:
+                raise HTTPException(404, "Зал не найден")
+            # Места брони принадлежат старому залу. Отменённые брони не мешают:
+            # их места и история остаются как есть.
+            held = conn.execute(
+                """
+                SELECT count(*) AS n FROM bookings
+                WHERE screening_id = %s
+                  AND status IN ('active', 'cancel_requested', 'completed')
+                """,
+                (screening_id,),
+            ).fetchone()["n"]
+            if held:
+                raise HTTPException(409, (
+                    f"Нельзя перенести сеанс в другой зал: на него есть бронирования ({held}). "
+                    "Можно изменить время и цену"
+                ))
+
+        if data.starts_at is not None or hall_id != screening["hall_id"]:
+            # Проверяется новая пара «зал + время» целиком.
             end_at = check_screening_time(
-                conn, screening["movie_id"], screening["hall_id"], data.starts_at, screening_id
+                conn, screening["movie_id"], hall_id, starts_at, screening_id
             )
-            conn.execute(
-                "UPDATE screenings SET starts_at = %s, end_at = %s WHERE id = %s",
-                (data.starts_at, end_at, screening_id),
-            )
-        if data.price is not None:
-            conn.execute(
-                "UPDATE screenings SET price = %s WHERE id = %s", (data.price, screening_id)
-            )
+
+        conn.execute(
+            """
+            UPDATE screenings
+            SET hall_id = %s,
+                starts_at = %s,
+                end_at = COALESCE(%s, end_at),
+                price = COALESCE(%s, price)
+            WHERE id = %s
+            """,
+            (hall_id, starts_at, end_at, data.price, screening_id),
+        )
         return conn.execute(
             SCREENING_DETAILS + " WHERE s.id = %s", (screening_id,)
         ).fetchone()

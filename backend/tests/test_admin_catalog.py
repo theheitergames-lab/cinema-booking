@@ -65,7 +65,9 @@ class AdminCatalogTest(ApiCase):
 
         first_url = f"{url}/{first['id']}"
         self.api("PATCH", first_url, {"starts_at": second["starts_at"]}, self.admin, 409)
-        self.api("PATCH", first_url, {"hall_id": hall["id"]}, self.admin, 422)
+        self.api("PATCH", first_url, {"hall_id": 0}, self.admin, 422)
+        self.api("PATCH", first_url, {"movie_id": movie["id"]}, self.admin, 422)
+        self.api("PATCH", first_url, {}, self.admin, 422)
         self.api("PUT", hall_url, {"name": "Ошибка", "rows": 1, "seats_per_row": 2}, self.admin, 409)
         self.assertEqual(self.api("GET", hall_url, token=self.admin), hall)
         for resource in (movie_url, hall_url):
@@ -104,6 +106,9 @@ class AdminCatalogTest(ApiCase):
         self.assertEqual((own["price_per_seat"], own["total_price"]), (350, 350))
         self.api("DELETE", url, token=self.admin, expected=409)
         self.api("PATCH", f"/bookings/{booking['id']}/cancel", token=self.viewer)
+        waiting, = self.api("GET", f"/admin/screenings?hall_id={hall['id']}", token=self.admin)
+        self.assertEqual(waiting["occupied_seats"], 1)
+        self.api("PATCH", f"/admin/bookings/{booking['id']}/status", {"status": "cancelled"}, self.admin)
         self.api("DELETE", url, token=self.admin, expected=409)
         cancelled, = self.api("GET", f"/admin/screenings?hall_id={hall['id']}", token=self.admin)
         self.assertEqual(cancelled["occupied_seats"], 0)
