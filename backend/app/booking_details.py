@@ -1,7 +1,17 @@
 # Одинаковая карточка билета для кабинета зрителя и администратора.
 # Модель ответа зрителя выдаёт только поля его билета.
+# Зал берётся по местам брони: если сеанс без броней перенесли в другой зал,
+# отменённые брони сохраняют прежний зал вместе со своими местами.
 BOOKING_DETAILS = """
-    SELECT b.id, b.screening_id, m.title AS movie_title, h.name AS hall_name,
+    SELECT b.id, b.screening_id, m.title AS movie_title,
+           COALESCE((
+               SELECT bh.name
+               FROM booking_seats bs
+               JOIN seats st ON st.id = bs.seat_id
+               JOIN halls bh ON bh.id = st.hall_id
+               WHERE bs.booking_id = b.id
+               LIMIT 1
+           ), h.name) AS hall_name,
            sc.starts_at, sc.end_at, b.status, b.ticket_code, b.price_per_seat,
            b.user_id, u.name AS user_name, u.email AS user_email,
            COALESCE((

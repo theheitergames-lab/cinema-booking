@@ -70,8 +70,11 @@ CREATE TABLE bookings (
     created_at   TIMESTAMP   NOT NULL DEFAULT now(),
     ticket_code  UUID        NOT NULL DEFAULT gen_random_uuid() UNIQUE,
     price_per_seat INTEGER   NOT NULL CHECK (price_per_seat >= 0),
+    -- active — действует; cancel_requested — зритель запросил отмену, места
+    -- заняты до решения администратора; cancelled, completed — итоговые статусы
     status       VARCHAR(20) NOT NULL DEFAULT 'active'
-                 CHECK (status IN ('active', 'cancelled', 'completed'))
+                 CONSTRAINT bookings_status_check
+                 CHECK (status IN ('active', 'cancel_requested', 'cancelled', 'completed'))
 );
 
 -- ---------- Места в бронировании (многие-ко-многим) ----------
@@ -103,7 +106,8 @@ BEFORE INSERT ON bookings
 FOR EACH ROW EXECUTE FUNCTION set_booking_price();
 
 -- ---------- Защита от двойного бронирования ----------
--- нельзя добавить место, если оно уже в активной брони на этот же сеанс,
+-- нельзя добавить место, если оно уже в действующей брони на этот же сеанс
+-- (active или cancel_requested — заявка на отмену места не освобождает),
 -- и нельзя взять место из другого зала
 CREATE FUNCTION check_seat_free() RETURNS trigger AS $$
 DECLARE
@@ -128,7 +132,7 @@ BEGIN
         JOIN bookings b ON b.id = bs.booking_id
         WHERE bs.seat_id = NEW.seat_id
           AND b.screening_id = v_screening
-          AND b.status = 'active'
+          AND b.status IN ('active', 'cancel_requested')
     ) THEN
         RAISE EXCEPTION 'Место % уже забронировано на этот сеанс', NEW.seat_id;
     END IF;
@@ -141,14 +145,23 @@ CREATE TRIGGER trg_check_seat_free
 BEFORE INSERT ON booking_seats
 FOR EACH ROW EXECUTE FUNCTION check_seat_free();
 
--- нельзя вернуть отменённую или завершённую бронь в active:
--- места могли успеть занять, а проверка триггера выше этого не увидит
+-- допустимые переходы статуса брони:
+--   active           -> cancel_requested, cancelled, completed
+--   cancel_requested -> cancelled, completed
+--   cancelled, completed — итоговые, вернуть бронь в действующие нельзя:
+--   места могли успеть занять, а проверка триггера выше этого не увидит
 CREATE FUNCTION check_booking_status() RETURNS trigger AS $$
 BEGIN
-    IF OLD.status <> 'active' AND NEW.status = 'active' THEN
-        RAISE EXCEPTION 'Бронь % имеет статус %, вернуть её в active нельзя', OLD.id, OLD.status;
+    IF NEW.status = OLD.status THEN
+        RETURN NEW;
     END IF;
-    RETURN NEW;
+    IF (OLD.status = 'active'
+            AND NEW.status IN ('cancel_requested', 'cancelled', 'completed'))
+       OR (OLD.status = 'cancel_requested'
+            AND NEW.status IN ('cancelled', 'completed')) THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'Бронь %: переход статуса % -> % запрещён', OLD.id, OLD.status, NEW.status;
 END;
 $$ LANGUAGE plpgsql;
 
@@ -169,7 +182,8 @@ FOR EACH ROW EXECUTE FUNCTION check_booking_status();
 --   AND s.id NOT IN (SELECT bs.seat_id
 --                    FROM booking_seats bs
 --                    JOIN bookings b ON b.id = bs.booking_id
---                    WHERE b.screening_id = 1 AND b.status = 'active')
+--                    WHERE b.screening_id = 1
+--                      AND b.status IN ('active', 'cancel_requested'))
 -- ORDER BY s.row_number, s.seat_number;
 --
 -- Мои бронирования (user_id = 2):
@@ -181,5 +195,7 @@ FOR EACH ROW EXECUTE FUNCTION check_booking_status();
 -- WHERE b.user_id = 2
 -- ORDER BY sc.starts_at DESC;
 --
--- Отмена брони (места сразу освобождаются):
+-- Заявка зрителя на отмену (места остаются занятыми):
+-- UPDATE bookings SET status = 'cancel_requested' WHERE id = 1;
+-- Подтверждение администратором (места освобождаются):
 -- UPDATE bookings SET status = 'cancelled' WHERE id = 1;

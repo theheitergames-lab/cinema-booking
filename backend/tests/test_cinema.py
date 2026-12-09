@@ -44,7 +44,11 @@ class CinemaTest(ApiCase):
         booking = self.api("POST", "/bookings", data, self.viewer, 201)
         after = next(s for s in self.api("GET", url) if s["id"] == screening["id"])
         self.assertEqual(after["free_seats"], before["free_seats"] - 1)
+        # Заявка на отмену места не освобождает, подтверждение администратора — освобождает.
         self.api("PATCH", f"/bookings/{booking['id']}/cancel", token=self.viewer)
+        waiting = next(s for s in self.api("GET", url) if s["id"] == screening["id"])
+        self.assertEqual(waiting["free_seats"], before["free_seats"] - 1)
+        self.api("PATCH", f"/admin/bookings/{booking['id']}/status", {"status": "cancelled"}, self.admin)
         again = next(s for s in self.api("GET", url) if s["id"] == screening["id"])
         self.assertEqual(again["free_seats"], before["free_seats"])
 
@@ -121,8 +125,26 @@ class CinemaTest(ApiCase):
             ready.wait(timeout=10)
             return self.request("POST", "/bookings", data, token)[0]
 
+        def count():
+            bookings = self.api("GET", "/admin/bookings", token=self.admin)
+            return sum(b["screening_id"] == screening["id"] for b in bookings)
+
+        before = count()
         tokens = [self.viewer, self.login("maria@example.com", "maria123")]
         with ThreadPoolExecutor(max_workers=2) as pool:
             self.assertEqual(sorted(pool.map(book, tokens)), [201, 409])
-        bookings = self.api("GET", "/admin/bookings", token=self.admin)
-        self.assertEqual(sum(b["screening_id"] == screening["id"] for b in bookings), 1)
+        self.assertEqual(count(), before + 1)
+
+    def test_register_login_me(self):
+        email = f"new-{uuid4().hex[:8]}@example.com"
+        user = self.api("POST", "/auth/register", {
+            "name": "Новый зритель", "email": email, "password": "secret1",
+        }, expected=201)
+        self.assertEqual((user["email"], user["role"]), (email, "viewer"))
+        self.api("POST", "/auth/register", {
+            "name": "Дубль", "email": email.upper(), "password": "secret1",
+        }, expected=409)
+        self.api("POST", "/auth/login", {"email": email, "password": "wrong-pass"}, expected=401)
+        token = self.login(email.upper(), "secret1")
+        self.assertEqual(self.api("GET", "/auth/me", token=token)["id"], user["id"])
+        self.assertEqual(self.api("GET", "/bookings", token=token), [])

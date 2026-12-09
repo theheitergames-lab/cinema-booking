@@ -11,6 +11,7 @@ from app.schemas import (
     Booking,
     BookingListItem,
     BookingRequest,
+    BookingStatus,
     BookingStatusResponse,
     LoginRequest,
     Movie,
@@ -97,7 +98,7 @@ def list_screenings(movie_id: int, date: datetime.date):
                           JOIN bookings b ON b.id = bs.booking_id
                           WHERE bs.seat_id = st.id
                             AND b.screening_id = s.id
-                            AND b.status = 'active'
+                            AND b.status IN ('active', 'cancel_requested')
                       )
                    ) AS free_seats
             FROM screenings s
@@ -130,7 +131,7 @@ def list_seats(screening_id: int):
                        JOIN bookings b ON b.id = bs.booking_id
                        WHERE bs.seat_id = st.id
                          AND b.screening_id = sc.id
-                         AND b.status = 'active'
+                         AND b.status IN ('active', 'cancel_requested')
                    ) AS is_occupied
             FROM screenings sc
             JOIN seats st ON st.hall_id = sc.hall_id
@@ -254,14 +255,15 @@ def create_booking(data: BookingRequest, user: dict = Depends(get_current_user))
     return booking
 
 @app.get("/bookings", response_model=list[BookingListItem])
-def list_bookings(user: dict = Depends(get_current_user)):
+def list_bookings(status: BookingStatus | None = None, user: dict = Depends(get_current_user)):
     with get_connection() as conn:
         bookings = conn.execute(
             BOOKING_DETAILS + """
             WHERE b.user_id = %s
+              AND (%s::text IS NULL OR b.status = %s)
             ORDER BY sc.starts_at DESC, b.id DESC
             """,
-            (user["id"],),
+            (user["id"], status, status),
         ).fetchall()
 
     return bookings
@@ -276,38 +278,45 @@ def list_bookings(user: dict = Depends(get_current_user)):
     },
 )
 def cancel_booking(booking_id: int, user: dict = Depends(get_current_user)):
+    # Зритель не отменяет бронь сам, а отправляет заявку. Места остаются занятыми,
+    # пока администратор не подтвердит отмену (PATCH /admin/bookings/{id}/status).
     with get_connection() as conn:
         booking = conn.execute(
             """
-            UPDATE bookings b
-            SET status = 'cancelled'
-            FROM screenings sc
+            SELECT b.id, b.user_id, b.status, sc.starts_at > localtimestamp AS is_future
+            FROM bookings b
+            JOIN screenings sc ON sc.id = b.screening_id
             WHERE b.id = %s
-              AND b.user_id = %s
-              AND b.status = 'active'
-              AND sc.id = b.screening_id
-              AND sc.starts_at > localtimestamp
-            RETURNING b.id, b.status
+            FOR UPDATE OF b
             """,
-            (booking_id, user["id"]),
+            (booking_id,),
         ).fetchone()
 
-        if booking is None:
-            own_booking = conn.execute(
-                """
-                SELECT 1
-                FROM bookings
-                WHERE id = %s AND user_id = %s
-                """,
-                (booking_id, user["id"]),
-            ).fetchone()
+        # Чужая бронь для зрителя выглядит так же, как несуществующая.
+        if booking is None or booking["user_id"] != user["id"]:
+            raise HTTPException(status_code=404, detail="Бронь не найдена")
 
-            if own_booking is None:
-                raise HTTPException(status_code=404, detail="Бронь не найдена")
-
+        if not booking["is_future"] and booking["status"] in ("active", "cancel_requested"):
             raise HTTPException(
                 status_code=409,
-                detail="Отменить можно только активную бронь до начала сеанса",
+                detail="Сеанс уже начался — запросить отмену нельзя",
             )
 
-    return booking
+        # Повторное нажатие не меняет заявку и не считается ошибкой.
+        if booking["status"] == "cancel_requested":
+            return {"id": booking["id"], "status": booking["status"]}
+
+        if booking["status"] != "active":
+            raise HTTPException(
+                status_code=409,
+                detail="Бронь уже отменена или завершена",
+            )
+
+        return conn.execute(
+            """
+            UPDATE bookings SET status = 'cancel_requested'
+            WHERE id = %s
+            RETURNING id, status
+            """,
+            (booking_id,),
+        ).fetchone()

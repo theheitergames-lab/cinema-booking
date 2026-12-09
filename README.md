@@ -49,6 +49,7 @@
 | --- | --- | --- |
 | `bookings.ticket_code` | [001_add_booking_ticket_code.sql](docs/migrations/001_add_booking_ticket_code.sql) | Уникальный код билета для каждой брони |
 | `screenings.price` | [002_add_screening_price.sql](docs/migrations/002_add_screening_price.sql) | Сеансы и старые брони получат учебную цену 350 ₽ за место |
+| статус брони `cancel_requested` (ограничение `bookings_status_check` его не содержит) | [003_booking_cancel_request.sql](docs/migrations/003_booking_cancel_request.sql) | Ничего не меняется; появляется заявка на отмену с подтверждением администратора. Описание API — [docs/api-отмена-брони-и-смена-зала.md](docs/api-отмена-брони-и-смена-зала.md) |
 
 Проверить наличие столбцов можно в pgAdmin в разделе **Tables → имя таблицы → Columns**. При создании новой базы из актуального `cinema_schema.sql` все изменения уже входят в схему.
 
