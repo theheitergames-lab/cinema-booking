@@ -29,22 +29,25 @@ function MoviePoster({ movie }) {
   )
 }
 
-async function loadMoviesOnDate(date, genre, signal) {
+// Все фильтры афиши выполняет сервер: GET /movies?date=…&genre=…&search=…
+async function loadMovies({ date, genre, search }, signal) {
   const params = new URLSearchParams({ date })
   if (genre !== 'Все жанры') params.set('genre', genre)
+  if (search.trim()) params.set('search', search.trim())
 
   const response = await fetch(`/api/movies?${params}`, { signal })
 
   if (!response.ok) {
-    throw new Error('Не удалось загрузить расписание.')
+    throw new Error('Не удалось загрузить афишу.')
   }
 
-  const movies = await response.json()
-  if (!Array.isArray(movies)) {
-    throw new Error('Сервер вернул некорректный список фильмов.')
+  const data = await response.json()
+
+  if (!Array.isArray(data)) {
+    throw new Error('Сервер вернул некорректную афишу.')
   }
 
-  return movies
+  return data
 }
 
 export default function Afisha({
@@ -59,72 +62,49 @@ export default function Afisha({
   const [result, setResult] = useState(null)
   const [retry, setRetry] = useState(0)
 
+  // Ключ запроса: если фильтры поменялись, старый ответ уже не подходит.
+  const requestKey = JSON.stringify({ selectedDate, genre, search, retry })
+
   useEffect(() => {
-    if (moviesStatus !== 'ready' || !selectedDate) return
+    if (!selectedDate) return
 
     const controller = new AbortController()
 
-    async function loadSchedule() {
+    // Небольшая пауза, чтобы не отправлять запрос на каждую букву поиска.
+    const timer = setTimeout(async () => {
       try {
-        const data = await loadMoviesOnDate(
-          selectedDate,
-          genre,
+        const data = await loadMovies(
+          { date: selectedDate, genre, search },
           controller.signal
         )
 
         if (!controller.signal.aborted) {
-          setResult({
-            date: selectedDate,
-            genre,
-            source: movies,
-            retry,
-            data,
-          })
+          setResult({ key: requestKey, source: movies, data })
         }
       } catch (error) {
-        if (controller.signal.aborted) return
-
-        setResult({
-          date: selectedDate,
-          genre,
-          source: movies,
-          retry,
-          error: error.message,
-        })
-
-        controller.abort()
+        if (!controller.signal.aborted) {
+          setResult({ key: requestKey, source: movies, error: error.message })
+        }
       }
+    }, 300)
+
+    return () => {
+      clearTimeout(timer)
+      controller.abort()
     }
+  }, [requestKey, selectedDate, genre, search, movies])
 
-    loadSchedule()
-    return () => controller.abort()
-  }, [movies, moviesStatus, selectedDate, genre, retry])
+  const current = result?.key === requestKey && result.source === movies ? result : null
 
-  const current =
-    result?.date === selectedDate &&
-    result?.genre === genre &&
-    result?.source === movies &&
-    result?.retry === retry
-      ? result
-      : null
+  const ready = Boolean(selectedDate) && Boolean(current) && !current.error
 
-  const ready =
-    moviesStatus === 'ready' &&
-    Boolean(selectedDate) &&
-    Boolean(current) &&
-    !current.error
+  const filteredMovies = ready ? current.data : []
+  const hasFilters = genre !== 'Все жанры' || search.trim() !== ''
 
-  const moviesOnDate = ready ? current.data : []
-
+  // Список жанров для выпадающего меню берём из общего списка фильмов.
   const genres = [
     ...new Set(movies.map((movie) => movie.genre).filter(Boolean)),
   ]
-
-  const query = search.trim().toLowerCase()
-
-  const filteredMovies = moviesOnDate.filter((movie) =>
-    movie.title.toLowerCase().includes(query)
-  )
 
   return (
     <section className="container afisha" id="afisha">
@@ -181,15 +161,13 @@ export default function Afisha({
           </p>
         )}
 
-        {moviesStatus === 'ready' && !selectedDate && (
+        {moviesStatus !== 'loading' && !selectedDate && (
           <p>Выбери дату, чтобы посмотреть фильмы и сеансы.</p>
         )}
 
-        {moviesStatus === 'ready' && selectedDate && !current && (
-          <p>Загружаем расписание…</p>
-        )}
+        {selectedDate && !current && <p>Загружаем расписание…</p>}
 
-        {moviesStatus === 'ready' && selectedDate && current?.error && (
+        {selectedDate && current?.error && (
           <div className="empty-state">
             <p role="alert">{current.error}</p>
             <button
@@ -202,7 +180,7 @@ export default function Afisha({
           </div>
         )}
 
-        {ready && genre === 'Все жанры' && moviesOnDate.length === 0 && (
+        {ready && filteredMovies.length === 0 && !hasFilters && (
           <div className="empty-state">
             <h3>На эту дату доступных сеансов нет</h3>
             <p>Выбери другой день.</p>
@@ -210,8 +188,8 @@ export default function Afisha({
         )}
 
         {ready &&
-          (moviesOnDate.length > 0 || genre !== 'Все жанры') &&
-          filteredMovies.length === 0 && (
+          filteredMovies.length === 0 &&
+          hasFilters && (
             <div className="empty-state">
               <h3>Фильмы не найдены</h3>
               <p>Попробуй другое название или выбери другой жанр.</p>

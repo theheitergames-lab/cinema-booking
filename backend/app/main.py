@@ -15,7 +15,7 @@ from app.schemas import (
     LoginRequest,
     Movie,
     RegisterRequest,
-    Screening,
+    ScreeningListItem,
     Seat,
     Token,
     User,
@@ -36,7 +36,13 @@ def health():
     return {"status": "ok"}
 
 @app.get("/movies", response_model=list[Movie])
-def list_movies(date: datetime.date | None = None, genre: str | None = None):
+def list_movies(
+    date: datetime.date | None = None,
+    genre: str | None = None,
+    search: str | None = None,
+):
+    # Пустая строка поиска (или одни пробелы) означает «без фильтра».
+    search = (search or "").strip() or None
     with get_connection() as conn:
         movies = conn.execute(
             """
@@ -44,6 +50,8 @@ def list_movies(date: datetime.date | None = None, genre: str | None = None):
                    age_rating, genre, poster_path
             FROM movies m
             WHERE (%(genre)s::text IS NULL OR lower(m.genre) = lower(%(genre)s))
+              AND (%(search)s::text IS NULL
+                   OR strpos(lower(m.title), lower(%(search)s)) > 0)
               AND (%(date)s::date IS NULL OR EXISTS (
                   SELECT 1 FROM screenings s
                   WHERE s.movie_id = m.id
@@ -52,7 +60,7 @@ def list_movies(date: datetime.date | None = None, genre: str | None = None):
               ))
             ORDER BY title, id
             """,
-            {"date": date, "genre": genre},
+            {"date": date, "genre": genre, "search": search},
         ).fetchall()
     return movies
 
@@ -72,13 +80,26 @@ def get_movie(movie_id: int):
             raise HTTPException(status_code=404, detail="Фильм не найден")
     return movie
 
-@app.get("/screenings", response_model=list[Screening])
+@app.get("/screenings", response_model=list[ScreeningListItem])
 def list_screenings(movie_id: int, date: datetime.date):
     with get_connection() as conn:
         screenings = conn.execute(
             """
             SELECT s.id, s.movie_id, s.hall_id, h.name AS hall_name,
-                   s.starts_at, s.end_at, s.price
+                   s.starts_at, s.end_at, s.price,
+                   (SELECT count(*) FROM seats WHERE hall_id = s.hall_id) AS total_seats,
+                   (SELECT count(*)
+                    FROM seats st
+                    WHERE st.hall_id = s.hall_id
+                      AND NOT EXISTS (
+                          SELECT 1
+                          FROM booking_seats bs
+                          JOIN bookings b ON b.id = bs.booking_id
+                          WHERE bs.seat_id = st.id
+                            AND b.screening_id = s.id
+                            AND b.status = 'active'
+                      )
+                   ) AS free_seats
             FROM screenings s
             JOIN halls h ON h.id = s.hall_id
             WHERE s.movie_id = %s
@@ -163,11 +184,15 @@ def me(user: dict = Depends(get_current_user)):
     "/bookings", response_model=Booking, status_code=201,
     responses={
         401: {"description": "Нужно войти"},
+        403: {"description": "Администратор не бронирует места"},
         404: {"description": "Сеанс не найден"},
         409: {"description": "Одно из выбранных мест уже занято"},
     },
 )
 def create_booking(data: BookingRequest, user: dict = Depends(get_current_user)):
+    # Администратор управляет кинотеатром, а места бронируют только зрители.
+    if user["role"] == "admin":
+        raise HTTPException(status_code=403, detail="Администратор не может бронировать места")
     if len(data.seat_ids) != len(set(data.seat_ids)):
         raise HTTPException(status_code=422, detail="Места не должны повторяться")
     try:

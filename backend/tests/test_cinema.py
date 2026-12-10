@@ -23,6 +23,31 @@ class CinemaTest(ApiCase):
         self.assertEqual(self.api("GET", "/movies?date=2000-01-01"), [])
         self.api("GET", "/movies?date=32-13-2000", expected=422)
 
+        # Поиск по части названия без учёта регистра; пробелы = без фильтра.
+        title = full[0]["title"]
+        found = self.api("GET", "/movies?" + urlencode({"search": title[1:4].upper()}))
+        self.assertIn(full[0], found)
+        self.assertTrue(all(title[1:4].lower() in m["title"].lower() for m in found))
+        self.assertEqual(self.api("GET", "/movies?search=%20%20"), full)
+        self.assertEqual(self.api("GET", "/movies?" + urlencode({"search": "нет-такого-фильма"})), [])
+
+    def test_free_seats_and_admin_cannot_book(self):
+        screening = self.api("GET", f"/admin/screenings?date={self.tomorrow}", token=self.admin)[0]
+        url = f"/screenings?movie_id={screening['movie_id']}&date={self.tomorrow}"
+        before = next(s for s in self.api("GET", url) if s["id"] == screening["id"])
+        seats = self.api("GET", f"/screenings/{screening['id']}/seats")
+        free = [s["id"] for s in seats if not s["is_occupied"]]
+        self.assertEqual((before["total_seats"], before["free_seats"]), (len(seats), len(free)))
+
+        data = {"screening_id": screening["id"], "seat_ids": free[:1]}
+        self.api("POST", "/bookings", data, self.admin, 403)
+        booking = self.api("POST", "/bookings", data, self.viewer, 201)
+        after = next(s for s in self.api("GET", url) if s["id"] == screening["id"])
+        self.assertEqual(after["free_seats"], before["free_seats"] - 1)
+        self.api("PATCH", f"/bookings/{booking['id']}/cancel", token=self.viewer)
+        again = next(s for s in self.api("GET", url) if s["id"] == screening["id"])
+        self.assertEqual(again["free_seats"], before["free_seats"])
+
     def test_access(self):
         routes = (
             ("GET", "/admin/bookings", None),

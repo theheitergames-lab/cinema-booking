@@ -43,7 +43,9 @@ export default function ScreeningPicker({
               item != null &&
               item.id != null &&
               typeof item.starts_at === 'string' &&
-              typeof item.hall_name === 'string'
+              typeof item.hall_name === 'string' &&
+              Number.isInteger(item.free_seats) && item.free_seats >= 0 &&
+              Number.isInteger(item.total_seats) && item.total_seats >= item.free_seats
           )
         ) {
           throw new Error('Формат сеансов отличается от ожидаемого.')
@@ -106,52 +108,14 @@ export default function ScreeningPicker({
 }
 
 function ScreeningButton({ screening, onSelect, isAdmin, selectionDisabled }) {
-  const [availability, setAvailability] = useState(null)
-
-  useEffect(() => {
-    const controller = new AbortController()
-
-    async function loadAvailability() {
-      try {
-        const response = await fetch(`/api/screenings/${screening.id}/seats`, {
-          signal: controller.signal,
-        })
-        if (!response.ok) throw new Error('Не удалось загрузить места.')
-
-        const seats = await response.json()
-        if (
-          !Array.isArray(seats) ||
-          !seats.every((seat) => typeof seat?.is_occupied === 'boolean')
-        ) {
-          throw new Error('Формат мест отличается от ожидаемого.')
-        }
-
-        if (!controller.signal.aborted) {
-          setAvailability({
-            free: seats.filter((seat) => !seat.is_occupied).length,
-          })
-        }
-      } catch {
-        if (!controller.signal.aborted) setAvailability({ error: true })
-      }
-    }
-
-    loadAvailability()
-    return () => controller.abort()
-  }, [screening.id])
-
-  const soldOut = availability?.free === 0
+  const soldOut = screening.free_seats === 0
   const price = screening.price
   const priceLabel = Number.isFinite(price) && price >= 0
     ? `${price.toLocaleString('ru-RU')} ₽`
     : 'Цена не указана'
-  const availabilityLabel = !availability
-    ? 'Загружаем места…'
-    : availability.error
-      ? 'Количество мест недоступно'
-      : soldOut
-        ? 'Мест нет'
-        : `Свободных мест: ${availability.free}`
+  const availabilityLabel = soldOut
+    ? 'Мест нет'
+    : `Свободно: ${screening.free_seats} из ${screening.total_seats}`
 
   return (
     <button

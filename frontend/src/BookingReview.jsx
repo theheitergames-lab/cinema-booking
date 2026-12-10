@@ -26,7 +26,9 @@ export default function BookingReview({
   const checkingAuth = authStatus === 'loading'
   const authFailed = authStatus === 'error'
   const isLoggedIn = Boolean(user)
-  const bookingAvailable = typeof onBook === 'function'
+  // Администратор управляет кинотеатром и не бронирует места (сервер вернёт 403).
+  const isAdmin = user?.role === 'admin'
+  const bookingAvailable = typeof onBook === 'function' && !isAdmin
 
   const price =
     savedBooking?.price_per_seat ?? screening.price
@@ -110,7 +112,9 @@ export default function BookingReview({
       ? 'Оформляем…'
       : bookingCreated
         ? 'Бронь оформлена'
-        : isLoggedIn
+        : isAdmin
+          ? 'Недоступно администратору'
+          : isLoggedIn
           ? 'Забронировать'
           : 'Войти для бронирования'
 
@@ -183,7 +187,14 @@ export default function BookingReview({
         </p>
       )}
 
-      {isLoggedIn && !bookingAvailable && !checkingAuth && (
+      {isAdmin && (
+        <p className="muted">
+          Администратор не может бронировать места.
+          Чтобы забронировать, войдите как зритель.
+        </p>
+      )}
+
+      {isLoggedIn && !isAdmin && !bookingAvailable && !checkingAuth && (
         <p className="muted">
           Бронирование временно недоступно.
           Попробуйте позже.
