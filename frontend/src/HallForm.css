@@ -1,0 +1,18 @@
+.hall-summary, .hall-preview {
+  padding: 18px;
+  border: 1px solid #ffffff24;
+  border-radius: 14px;
+  background: #ffffff04;
+  min-width: 0;
+}
+.hall-summary p { color: #b7b7bf; line-height: 1.6; margin-bottom: 0; }
+.hall-preview-heading { display: flex; flex-wrap: wrap; gap: 8px 20px; justify-content: space-between; margin-bottom: 18px; }
+.hall-preview-heading span { color: #b7b7bf; }
+.hall-preview-scroll { overflow: auto; max-height: 290px; padding: 4px 2px 12px; }
+.hall-preview-grid { width: max-content; min-width: 100%; }
+.hall-screen { text-align: center; color: #b7b7bf; font-size: 11px; letter-spacing: 4px; border-top: 3px solid #e34b59; border-radius: 50%; padding: 10px 0 20px; margin-left: 28px; }
+.hall-preview-row { display: grid; grid-template-columns: 22px repeat(var(--hall-columns), 24px); justify-content: center; gap: 5px; margin-bottom: 6px; }
+.hall-row-number { color: #909099; font-size: 11px; align-self: center; }
+.hall-preview-seat { background: #a52c3b; border: 1px solid #d14757; border-radius: 5px 5px 3px 3px; text-align: center; line-height: 23px; font-size: 10px; color: #fff; }
+.hall-preview-scroll:focus-visible { outline: 2px solid #e34b59; outline-offset: 2px; }
+@media (max-width: 600px) { .hall-summary, .hall-preview { padding: 12px; } }

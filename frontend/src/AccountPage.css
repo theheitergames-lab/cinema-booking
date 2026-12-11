@@ -296,3 +296,4 @@
   opacity: 0.5;
   cursor: not-allowed;
 }
+.account-status-cancel_requested { color: #ffd58a; background: #8f5b1c33; border: 1px solid #d8963f66; }

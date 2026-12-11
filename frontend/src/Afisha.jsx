@@ -79,11 +79,11 @@ export default function Afisha({
         )
 
         if (!controller.signal.aborted) {
-          setResult({ key: requestKey, data })
+          setResult({ key: requestKey, source: movies, data })
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setResult({ key: requestKey, error: error.message })
+          setResult({ key: requestKey, source: movies, error: error.message })
         }
       }
     }, 300)
@@ -92,9 +92,9 @@ export default function Afisha({
       clearTimeout(timer)
       controller.abort()
     }
-  }, [requestKey, selectedDate, genre, search])
+  }, [requestKey, selectedDate, genre, search, movies])
 
-  const current = result?.key === requestKey ? result : null
+  const current = result?.key === requestKey && result.source === movies ? result : null
 
   const ready = Boolean(selectedDate) && Boolean(current) && !current.error
 

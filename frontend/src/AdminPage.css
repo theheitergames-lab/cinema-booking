@@ -432,3 +432,8 @@
     flex-basis: 100%;
   }
 }
+.admin-status-cancel_requested { color: #ffd58a; background: #8f5b1c33; border: 1px solid #d8963f66; }
+
+.booking-status-confirm { margin-top: 16px; padding-top: 16px; border-top: 1px solid #333; }
+.booking-status-confirm-actions { display: flex; flex-wrap: wrap; gap: 12px; }
+.booking-status-confirm [role="alert"] { color: #ff9bad; }

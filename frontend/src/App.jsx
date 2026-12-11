@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import './App.css'
 import Afisha from './Afisha'
-import ScreeningPicker from './ScreeningPicker'
-import SeatMap from './SeatMap'
+import Hero from './Hero'
+import MovieDialog from './MovieDialog'
+import SeatSelectionPage from './SeatSelectionPage'
 import AccountPage from './AccountPage'
 import AdminPage from './AdminPage'
 import AuthDialog, {
@@ -25,6 +26,7 @@ function getToday() {
 
 function App() {
   const [movies, setMovies] = useState([])
+  const [scheduleVersion, setScheduleVersion] = useState(0)
   const [moviesStatus, setMoviesStatus] = useState('loading')
   const [selectedDate, setSelectedDate] = useState(getToday)
   const [selectedMovie, setSelectedMovie] = useState(null)
@@ -47,6 +49,7 @@ function App() {
       const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
 
       setUser(null)
+      setActiveScreening(null)
       setPage('home')
 
       if (!token) {
@@ -141,7 +144,7 @@ function App() {
     loadMovies()
 
     return () => controller.abort()
-  }, [page])
+  }, [page, scheduleVersion])
 
   useEffect(() => {
     if (page !== 'home' || !scrollTarget) return
@@ -216,10 +219,6 @@ function App() {
       movie.title.trim().toLowerCase() ===
       FEATURED_TITLE.toLowerCase()
   )
-
-  const preview = new URLSearchParams(
-    window.location.search
-  ).get('preview')
 
   const isAccountPage = Boolean(user && page === 'account')
   const isAdminPage = user?.role === 'admin' && page === 'admin'
@@ -299,68 +298,18 @@ function App() {
       ) : (
         <>
           <main>
-            <section
-              className="hero"
-              style={{
-                backgroundImage: `linear-gradient(90deg, rgba(0, 0, 0, 0.45), transparent 75%), url("${FEATURED_IMAGE}")`,
-                backgroundSize: 'cover',
-                backgroundPosition: 'center',
+            <Hero
+              movie={featuredMovie}
+              image={FEATURED_IMAGE}
+              onSelectMovie={() => {
+                setSelectedDate((date) =>
+                  [date || getToday(), getToday(), FEATURED_RELEASE_DATE]
+                    .sort()
+                    .at(-1)
+                )
+                setSelectedMovie(featuredMovie)
               }}
-            >
-              <div className="container hero-inner">
-                <p className="eyebrow">
-                  Кинотеатр «КАДР»
-                </p>
-
-                <h1>
-                  Голодные игры
-                  <br />
-                  Рассвет жатвы
-                </h1>
-
-                <p className="hero-description">
-                  В кино с 26 ноября 2026
-                  <br />
-                  {featuredMovie
-                    ? [
-                        featuredMovie.genre,
-                        `${featuredMovie.duration_minutes} мин`,
-                        featuredMovie.age_rating,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')
-                    : 'История Хеймитча Эбернети на 50-х Голодных играх.'}
-                </p>
-
-                <button
-                  type="button"
-                  className="button button-primary"
-                  disabled={!featuredMovie}
-                  onClick={() => {
-                    setSelectedDate((date) =>
-                      [
-                        date || getToday(),
-                        getToday(),
-                        FEATURED_RELEASE_DATE,
-                      ]
-                        .sort()
-                        .at(-1)
-                    )
-                    setSelectedMovie(featuredMovie)
-                  }}
-                >
-                  Выбрать сеанс{' '}
-                  <span aria-hidden="true">↗</span>
-                </button>
-
-                <div className="hero-bottom">
-                  <span>
-                    Выбери фильм. Найди своё место.
-                  </span>
-                  <span>01 / КАДР</span>
-                </div>
-              </div>
-            </section>
+            />
 
             <Afisha
               movies={movies}
@@ -405,103 +354,32 @@ function App() {
           </footer>
 
           {selectedMovie && (
-            <div
-              className="modal-backdrop"
+            <MovieDialog
+              user={user}
+              authStatus={authStatus}
+              onScheduleChange={() => setScheduleVersion((value) => value + 1)}
+              movie={selectedMovie}
+              date={selectedDate || getToday()}
               hidden={activeScreening !== null}
-            >
-              <section
-                className="movie-modal"
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="movie-title"
-              >
-                <button
-                  type="button"
-                  className="close-button"
-                  aria-label="Закрыть описание фильма"
-                  autoFocus
-                  onClick={() => setSelectedMovie(null)}
-                >
-                  Закрыть ✕
-                </button>
-
-                <p className="eyebrow">
-                  {selectedMovie.genre}
-                </p>
-
-                <h2 id="movie-title">
-                  {selectedMovie.title}
-                </h2>
-
-                <p>{selectedMovie.description}</p>
-
-                <p className="muted">
-                  {[
-                    selectedMovie.age_rating,
-                    `${selectedMovie.duration_minutes} мин`,
-                  ]
-                    .filter(Boolean)
-                    .join(' · ')}
-                </p>
-
-                <ScreeningPicker
-                  key={`${selectedMovie.id}:${selectedDate}`}
-                  movieId={selectedMovie.id}
-                  initialDate={selectedDate || getToday()}
-                  onSelectScreening={setActiveScreening}
-                />
-              </section>
-            </div>
+              onClose={() => setSelectedMovie(null)}
+              onSelectScreening={setActiveScreening}
+            />
           )}
 
-          {activeScreening && selectedMovie && (
-            <section
-              className="seat-page"
-              aria-labelledby="seat-page-title"
-            >
-              <div className="seat-page-inner container">
-                <button
-                  type="button"
-                  className="button button-outline"
-                  onClick={() => setActiveScreening(null)}
-                >
-                  ← К сеансам
-                </button>
-
-                <p className="eyebrow">Выбор мест</p>
-
-                <h1 id="seat-page-title">
-                  {selectedMovie.title}
-                </h1>
-
-                <p className="muted">
-                  {new Date(
-                    activeScreening.startsAt
-                  ).toLocaleDateString('ru-RU', {
-                    day: 'numeric',
-                    month: 'long',
-                  })}
-                  {' · '}
-                  {activeScreening.startsAt.slice(11, 16)}
-                  {' · '}
-                  {activeScreening.hall}
-                </p>
-
-                <SeatMap
-                  key={activeScreening.id}
-                  screening={activeScreening}
-                  movieTitle={selectedMovie.title}
-                  user={user}
-                  authStatus={authStatus}
-                  onBookingDone={() => {
-                    setActiveScreening(null)
-                    setSelectedMovie(null)
-                    setPage('home')
-                    setScrollTarget({ id: 'top' })
-                  }}
-                />
-              </div>
-            </section>
+          {activeScreening && selectedMovie && user?.role !== 'admin' && (
+            <SeatSelectionPage
+              movie={selectedMovie}
+              screening={activeScreening}
+              user={user}
+              authStatus={authStatus}
+              onBack={() => setActiveScreening(null)}
+              onBookingDone={() => {
+                setActiveScreening(null)
+                setSelectedMovie(null)
+                setPage('home')
+                setScrollTarget({ id: 'top' })
+              }}
+            />
           )}
         </>
       )}

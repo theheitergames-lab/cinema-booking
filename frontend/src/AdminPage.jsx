@@ -1,15 +1,18 @@
+import BookingStatusAction from './BookingStatusAction'
 import { useEffect, useRef, useState } from 'react'
 import {
   AUTH_TOKEN_KEY,
   AUTH_CHANGED_EVENT,
 } from './AuthDialog'
 import './AdminPage.css'
+import HallForm from './HallForm'
 
 const PAGE_SIZE = 5
 
-// Статусы брони на сервере: active, cancelled, completed.
+// Статусы бронирований, включая заявки на отмену.
 const STATUS_LABELS = {
   active: 'Активная',
+  cancel_requested: 'Ожидает отмены',
   cancelled: 'Отменена',
   completed: 'Завершена',
 }
@@ -346,7 +349,7 @@ function ScreeningForm({
     const data = {
       id: screening?.id ?? crypto.randomUUID(),
       movieId: screening?.movieId ?? fields.get('movie'),
-      hallId: screening?.hallId ?? fields.get('hall'),
+      hallId: fields.get('hall'),
       startsAt: fields.get('startsAt'),
       price: Number(fields.get('price')),
     }
@@ -395,7 +398,7 @@ function ScreeningForm({
           defaultValue={
             screening?.hallId ?? halls[0]?.id ?? ''
           }
-          disabled={Boolean(screening)}
+          disabled={busy}
           required
         >
           {halls.map((hall) => (
@@ -430,8 +433,8 @@ function ScreeningForm({
 
       {screening && (
         <p className="muted admin-hint">
-          При переносе сохраняются фильм и зал, чтобы не менять
-          выбранные зрителями места. Новая цена действует только
+          Фильм сохраняется. Зал можно сменить, если нет действующих бронирований
+          и пересечения расписания. Новая цена действует только
           для новых броней — стоимость уже оформленных не меняется.
         </p>
       )}
@@ -463,126 +466,6 @@ function ScreeningForm({
   )
 }
 
-// Зал создаётся сеткой: число рядов × мест в ряду (сервер сам создаёт места).
-function HallForm({ hall, onSave, onClose, busy }) {
-  const [error, setError] = useState('')
-
-  // Сервер отдаёт число рядов и мест; места в ряду считаем делением.
-  const initialRows = hall?.row_count || 5
-  const initialWidth = hall?.row_count
-    ? Math.round(hall.seat_count / hall.row_count)
-    : 8
-
-  async function submit(event) {
-    event.preventDefault()
-    setError('')
-
-    const fields = new FormData(event.currentTarget)
-
-    const data = {
-      id: hall?.id,
-      name: String(fields.get('name') || '').trim(),
-      rows: Number(fields.get('rows')),
-      seatsPerRow: Number(fields.get('seatsPerRow')),
-    }
-
-    if (!data.name) {
-      setError('Укажи название зала.')
-      return
-    }
-
-    if (
-      ![data.rows, data.seatsPerRow].every(
-        (value) => Number.isInteger(value) && value >= 1 && value <= 100
-      )
-    ) {
-      setError('Число рядов и мест в ряду — целое число от 1 до 100.')
-      return
-    }
-
-    // Схему мест отправляем, только если её действительно поменяли:
-    // у зала с сеансами можно менять лишь название.
-    data.gridChanged =
-      !hall || data.rows !== initialRows || data.seatsPerRow !== initialWidth
-
-    const message = await onSave(data)
-
-    if (message) setError(message)
-  }
-
-  return (
-    <form className="admin-form" onSubmit={submit}>
-      <label>
-        Название
-        <input
-          name="name"
-          defaultValue={hall?.name || ''}
-          required
-          autoFocus
-        />
-      </label>
-
-      <div className="admin-form-row">
-        <label>
-          Рядов
-          <input
-            name="rows"
-            type="number"
-            min="1"
-            max="100"
-            step="1"
-            defaultValue={initialRows}
-            required
-          />
-        </label>
-
-        <label>
-          Мест в ряду
-          <input
-            name="seatsPerRow"
-            type="number"
-            min="1"
-            max="100"
-            step="1"
-            defaultValue={initialWidth}
-            required
-          />
-        </label>
-      </div>
-
-      {hall && (
-        <p className="muted admin-hint">
-          Если у зала уже есть сеансы, менять схему мест нельзя —
-          можно изменить только название.
-        </p>
-      )}
-
-      {error && (
-        <p className="admin-error" role="alert">
-          {error}
-        </p>
-      )}
-
-      <div className="admin-actions">
-        <button
-          type="submit"
-          className="button button-primary"
-          disabled={busy}
-        >
-          {hall ? 'Сохранить' : 'Добавить зал'}
-        </button>
-
-        <button
-          type="button"
-          className="button button-outline"
-          onClick={onClose}
-        >
-          Отмена
-        </button>
-      </div>
-    </form>
-  )
-}
 
 export default function AdminPage() {
   const [data, setData] = useState({
@@ -596,6 +479,12 @@ export default function AdminPage() {
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
   const [busy, setBusy] = useState(false)
+  const [now, setNow] = useState(Date.now)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
   const saving = useRef(false)
 
   const [tab, setTab] = useState('movies')
@@ -746,6 +635,7 @@ export default function AdminPage() {
       )
     })
     .sort((a, b) =>
+      Number(b.status === 'cancel_requested') - Number(a.status === 'cancel_requested') ||
       a.screening.startsAt.localeCompare(b.screening.startsAt)
     )
 
@@ -855,6 +745,7 @@ export default function AdminPage() {
 
     const body = exists
       ? {
+          hall_id: Number(screening.hallId),
           starts_at: screening.startsAt,
           price: screening.price,
         }
@@ -907,16 +798,6 @@ export default function AdminPage() {
   async function changeBookingStatus(booking, newStatus) {
     const cancel = newStatus === 'cancelled'
 
-    if (
-      !window.confirm(
-        cancel
-          ? `Отменить бронь №${booking.id}? Места сразу освободятся.`
-          : `Завершить бронь №${booking.id}?`
-      )
-    ) {
-      return
-    }
-
     const error = await save(
       `bookings/${booking.id}/status`,
       'PATCH',
@@ -926,7 +807,7 @@ export default function AdminPage() {
         : `Бронь №${booking.id} завершена.`
     )
 
-    if (error) window.alert(error)
+    return error
   }
 
   return (
@@ -944,7 +825,7 @@ export default function AdminPage() {
           ['movies', 'Фильмы'],
           ['halls', 'Залы'],
           ['screenings', 'Сеансы'],
-          ['bookings', 'Бронирования'],
+          ['bookings', `Бронирования${bookings.some((item) => item.status === 'cancel_requested') ? ' •' : ''}`],
         ].map(([id, label]) => (
           <button
             key={id}
@@ -1280,7 +1161,7 @@ export default function AdminPage() {
                           busy ||
                           new Date(
                             screening.startsAt
-                          ).getTime() <= Date.now()
+                          ).getTime() <= now
                         }
                         onClick={() =>
                           openModal({
@@ -1299,7 +1180,7 @@ export default function AdminPage() {
                           busy ||
                           new Date(
                             screening.startsAt
-                          ).getTime() <= Date.now()
+                          ).getTime() <= now
                         }
                         onClick={() =>
                           removeItem(
@@ -1333,16 +1214,16 @@ export default function AdminPage() {
 
                     <span
                       className={`admin-status admin-status-${
-                        booking.status === 'active' &&
+                        ['active', 'cancel_requested'].includes(booking.status) &&
                         new Date(booking.end_at).getTime() <=
-                          Date.now()
+                          now
                           ? 'completed'
                           : booking.status
                       }`}
                     >
-                      {booking.status === 'active' &&
+                      {['active', 'cancel_requested'].includes(booking.status) &&
                       new Date(booking.end_at).getTime() <=
-                        Date.now()
+                        now
                         ? 'Сеанс прошёл'
                         : STATUS_LABELS[booking.status] ||
                           booking.status}
@@ -1378,35 +1259,16 @@ export default function AdminPage() {
                     </details>
                   )}
 
-                  {booking.status === 'active' &&
-                    new Date(booking.starts_at).getTime() >
-                      Date.now() && (
-                      <button
-                        type="button"
-                        className="button button-outline"
-                        disabled={busy}
-                        onClick={() =>
-                          changeBookingStatus(booking, 'cancelled')
-                        }
-                      >
-                        Отменить бронь
-                      </button>
-                    )}
-
-                  {booking.status === 'active' &&
-                    new Date(booking.end_at).getTime() <=
-                      Date.now() && (
-                      <button
-                        type="button"
-                        className="button button-outline"
-                        disabled={busy}
-                        onClick={() =>
-                          changeBookingStatus(booking, 'completed')
-                        }
-                      >
-                        Завершить бронь
-                      </button>
-                    )}
+                  {['active', 'cancel_requested'].includes(booking.status) &&
+                    (new Date(booking.starts_at).getTime() > now ||
+                     new Date(booking.end_at).getTime() <= now) && (
+                    <BookingStatusAction
+                      booking={booking}
+                      busy={busy}
+                      newStatus={new Date(booking.starts_at).getTime() > now ? 'cancelled' : 'completed'}
+                      onConfirm={changeBookingStatus}
+                    />
+                  )}
                 </article>
               ))}
 
@@ -1452,6 +1314,7 @@ export default function AdminPage() {
         >
           <HallForm
             hall={modal.hall}
+            hasScreenings={screenings.some((item) => item.hallId === modal.hall?.id)}
             busy={busy}
             onSave={saveHall}
             onClose={closeModal}

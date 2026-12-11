@@ -1,0 +1,36 @@
+.movie-schedule .screening-option {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px 24px;
+}
+
+.screening-option__details {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.screening-option__summary {
+  margin-left: auto;
+  text-align: right;
+}
+
+.screening-option__details > span {
+  font-size: 14px;
+}
+
+.movie-schedule .screening-option:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+  border-color: var(--border);
+  background: transparent;
+}
+
+@media (max-width: 420px) {
+  .screening-option__summary {
+    margin-left: 0;
+    text-align: left;
+  }
+}

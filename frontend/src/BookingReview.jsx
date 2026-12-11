@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import AuthDialog from './AuthDialog'
 import BookingSuccess from './BookingSuccess'
+import './BookingReview.css'
 
 export default function BookingReview({
   user,
@@ -151,23 +152,20 @@ export default function BookingReview({
 
       {hasPrice ? (
         <div className="booking-price">
-          <p>
-            Цена одного места:{' '}
-            {price.toLocaleString('ru-RU')} ₽
-          </p>
-
-          <p>Мест: {seatIds.length}</p>
-
-          <p>
-            <strong>
-              К оплате в кинотеатре:{' '}
-              {totalPrice.toLocaleString('ru-RU')} ₽
-            </strong>
-          </p>
-
-          <p className="muted">
-            Оплата билетов в кинотеатре.
-            Онлайн-оплата не требуется.
+          <dl className="booking-price-details">
+            <div className="booking-price-row">
+              <dt>Билеты</dt>
+              <dd>
+                {seatIds.length} × {price.toLocaleString('ru-RU')} ₽
+              </dd>
+            </div>
+            <div className="booking-price-row booking-price-total">
+              <dt>Итого</dt>
+              <dd>{totalPrice.toLocaleString('ru-RU')} ₽</dd>
+            </div>
+          </dl>
+          <p className="booking-price-note">
+            Оплата в кинотеатре при получении билетов.
           </p>
         </div>
       ) : (

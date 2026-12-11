@@ -1,276 +1,22 @@
-import { useEffect, useState } from 'react'
-import { AUTH_TOKEN_KEY } from './AuthDialog'
+import { useEffect, useRef, useState } from 'react'
+import { AUTH_TOKEN_KEY, AUTH_CHANGED_EVENT } from './AuthDialog'
 import './AccountPage.css'
-import { QRCodeSVG } from 'qrcode.react'
+import BookingCard from './BookingCard'
+import { getBookingGroup } from './bookingStatus'
 
 const PAGE_SIZE = 5
 
 const FILTERS = [
   { id: 'upcoming', label: 'Предстоящие' },
+  { id: 'ongoing', label: 'Идут сейчас' },
   { id: 'past', label: 'Прошедшие' },
   { id: 'cancelled', label: 'Отменённые' },
 ]
 
-// Статусы брони на сервере: active, cancelled, completed.
-const STATUS_LABELS = {
-  active: 'Бронь оформлена',
-  cancelled: 'Бронь отменена',
-  completed: 'Завершена',
-}
-
-// Состояние сеанса по времени: ещё не начался, идёт или уже закончился.
-function getSessionState(booking, now) {
-  if (new Date(booking.startsAt).getTime() > now) return 'upcoming'
-  if (new Date(booking.endAt).getTime() > now) return 'ongoing'
-  return 'finished'
-}
-
-function formatStart(value) {
-  return new Date(value).toLocaleString('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  })
-}
-
-// Вкладки кабинета: идущий сеанс остаётся в «Предстоящих», пока не закончится.
-function getBookingGroup(booking, now) {
-  if (booking.status === 'cancelled') return 'cancelled'
-  if (booking.status === 'completed') return 'past'
-
-  return getSessionState(booking, now) === 'finished' ? 'past' : 'upcoming'
-}
-
-// PATCH /bookings/{id}/cancel — сервер отменяет бронь сразу и освобождает места.
-async function cancelBooking(bookingId) {
-  const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
-
-  const response = await fetch(`/api/bookings/${bookingId}/cancel`, {
-    method: 'PATCH',
-    headers: { Authorization: `Bearer ${token}` },
-  })
-
-  const data = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    throw new Error(
-      typeof data?.detail === 'string'
-        ? data.detail
-        : 'Не удалось отменить бронь. Попробуй ещё раз.'
-    )
-  }
-
-  return data
-}
-
-function BookingCard({ booking, now, onCancelled }) {
-  const [showTicket, setShowTicket] = useState(false)
-  const [confirming, setConfirming] = useState(false)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-
-  const session = getSessionState(booking, now)
-  const isActive = booking.status === 'active'
-
-  // Отменить можно только активную бронь до начала сеанса (как на сервере).
-  const canCancel = isActive && session === 'upcoming'
-
-  let displayStatus = booking.status
-  let statusLabel = STATUS_LABELS[booking.status] || 'Статус неизвестен'
-
-  if (isActive && session === 'ongoing') {
-    displayStatus = 'ongoing'
-    statusLabel = 'Сеанс идёт'
-  } else if (isActive && session === 'finished') {
-    displayStatus = 'past'
-    statusLabel = 'Сеанс завершён'
-  }
-
-  const isArchived =
-    booking.status === 'completed' || session === 'finished'
-
-  async function confirmCancellation() {
-    if (busy) return
-
-    setBusy(true)
-    setError('')
-
-    try {
-      const result = await cancelBooking(booking.id)
-      setConfirming(false)
-      onCancelled(booking.id, result.status)
-    } catch (cancelError) {
-      setError(cancelError.message)
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  return (
-    <article className="account-booking">
-      <div className="account-booking-top">
-        <span className="account-label">Бронь №{booking.id}</span>
-
-        <span
-          className={`account-status account-status-${displayStatus}`}
-        >
-          {statusLabel}
-        </span>
-      </div>
-
-      <h3>{booking.movieTitle}</h3>
-
-      {Number.isFinite(booking.totalPrice) && (
-        <p>
-          Стоимость билетов:{' '}
-          <strong>
-            {booking.totalPrice.toLocaleString('ru-RU')} ₽
-          </strong>
-        </p>
-      )}
-
-      <p>
-        <time dateTime={booking.startsAt}>
-          {formatStart(booking.startsAt)}
-        </time>
-        {' · '}
-        {booking.hallName}
-      </p>
-
-      <p className="muted">
-        {booking.seats
-          .map((seat) => `Ряд ${seat.row}, место ${seat.number}`)
-          .join(' · ')}
-      </p>
-
-      {isActive && session === 'ongoing' && (
-        <p className="muted">
-          Сеанс уже начался. Отменить бронь больше нельзя.
-        </p>
-      )}
-
-      {isActive && session === 'finished' && (
-        <p className="muted">Сеанс завершился.</p>
-      )}
-
-      {booking.ticketCode && (
-        <div className="account-ticket">
-          <button
-            type="button"
-            className="button button-outline"
-            aria-expanded={showTicket}
-            aria-controls={`ticket-${booking.id}`}
-            onClick={() => setShowTicket((value) => !value)}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3" width="6" height="6" />
-              <rect x="15" y="3" width="6" height="6" />
-              <rect x="3" y="15" width="6" height="6" />
-              <path d="M15 15h3v3h3v3h-6v-3M21 12v3M12 3v9H3" />
-            </svg>
-
-            {showTicket ? 'Скрыть QR-код' : 'Показать QR-код'}
-          </button>
-
-          {showTicket && (
-            <div
-              id={`ticket-${booking.id}`}
-              className="account-ticket-details"
-            >
-              <p>
-                <strong>Код бронирования №{booking.id}</strong>
-              </p>
-
-              {booking.status === 'cancelled' ? (
-                <p className="muted">
-                  Бронь отменена. Код сохранён для истории.
-                </p>
-              ) : isArchived ? (
-                <p className="muted">
-                  Архивное бронирование.
-                </p>
-              ) : (
-                <p className="muted">
-                  Покажите код сотруднику кинотеатра.
-                </p>
-              )}
-
-              <div className="account-ticket-qr">
-                <QRCodeSVG
-                  value={booking.ticketCode}
-                  size={208}
-                  level="M"
-                  marginSize={4}
-                  title={`Код бронирования №${booking.id}`}
-                />
-              </div>
-
-              <code className="account-ticket-code">
-                {booking.ticketCode}
-              </code>
-            </div>
-          )}
-        </div>
-      )}
-
-      {canCancel && (
-        confirming ? (
-          <div className="account-cancel">
-            <p>
-              Отменить бронь №{booking.id}? Места сразу освободятся,
-              вернуть бронь будет нельзя.
-            </p>
-
-            <div className="account-actions">
-              <button
-                type="button"
-                className="button button-outline"
-                disabled={busy}
-                onClick={() => {
-                  setConfirming(false)
-                  setError('')
-                }}
-              >
-                Оставить бронь
-              </button>
-
-              <button
-                type="button"
-                className="button button-primary"
-                disabled={busy}
-                onClick={confirmCancellation}
-              >
-                {busy ? 'Отменяем…' : 'Да, отменить'}
-              </button>
-            </div>
-
-            {error && <p role="alert">{error}</p>}
-          </div>
-        ) : (
-          <button
-            type="button"
-            className="button button-outline account-cancel-button"
-            onClick={() => setConfirming(true)}
-          >
-            Отменить бронь
-          </button>
-        )
-      )}
-    </article>
-  )
-}
-
-export default function AccountPage({ user, onGoToAfisha }) {
+export default function AccountPage({
+  user,
+  onGoToAfisha,
+}) {
   const [filter, setFilter] = useState('upcoming')
   const [search, setSearch] = useState('')
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
@@ -278,15 +24,26 @@ export default function AccountPage({ user, onGoToAfisha }) {
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
+  const [now, setNow] = useState(Date.now)
+  const pendingCancellations = useRef(new Set())
+  const mutationVersion = useRef(0)
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   useEffect(() => {
     const controller = new AbortController()
 
-    setLoading(true)
-    setLoadError('')
-    setServerBookings(null)
-
-    async function loadBookings() {
+    let inFlight = false
+    async function loadBookings(silent = false) {
+      await Promise.resolve()
+      if (controller.signal.aborted || inFlight || pendingCancellations.current.size) return
+      inFlight = true
+      const version = mutationVersion.current
+      if (!silent) setLoading(true)
+      setLoadError('')
       try {
         const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
 
@@ -316,6 +73,9 @@ export default function AccountPage({ user, onGoToAfisha }) {
           !data.every((booking) =>
             booking.id != null &&
             typeof booking.movie_title === 'string' &&
+            Number.isFinite(Date.parse(booking.starts_at)) &&
+            Number.isFinite(Date.parse(booking.end_at)) &&
+            Date.parse(booking.end_at) > Date.parse(booking.starts_at) &&
             Array.isArray(booking.seats)
           )
         ) {
@@ -327,7 +87,7 @@ export default function AccountPage({ user, onGoToAfisha }) {
           totalPrice: booking.total_price,
           movieTitle: booking.movie_title,
           startsAt: booking.starts_at,
-          endAt: booking.end_at,
+          endsAt: booking.end_at,
           hallName: booking.hall_name,
           status: booking.status,
           ticketCode: booking.ticket_code,
@@ -337,7 +97,7 @@ export default function AccountPage({ user, onGoToAfisha }) {
           })),
         }))
 
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && version === mutationVersion.current) {
           setServerBookings(preparedBookings)
         }
       } catch (error) {
@@ -349,6 +109,7 @@ export default function AccountPage({ user, onGoToAfisha }) {
           )
         }
       } finally {
+        inFlight = false
         if (!controller.signal.aborted) {
           setLoading(false)
         }
@@ -357,13 +118,55 @@ export default function AccountPage({ user, onGoToAfisha }) {
 
     loadBookings()
 
-    return () => controller.abort()
+    const refresh = () => {
+      if (document.visibilityState === 'visible') loadBookings(true)
+    }
+    const timer = window.setInterval(refresh, 10000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [user.id, retry])
+
+  async function requestCancellation(id) {
+    if (pendingCancellations.current.has(id)) return
+    pendingCancellations.current.add(id)
+    mutationVersion.current += 1
+    try {
+      const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
+      if (!token) throw new Error('Войди в аккаунт заново.')
+      const response = await fetch(`/api/bookings/${id}/cancel`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const result = await response.json().catch(() => null)
+      if (response.status === 401) {
+        sessionStorage.removeItem(AUTH_TOKEN_KEY)
+        window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
+        throw new Error('Время входа истекло. Войди ещё раз.')
+      }
+      if (!response.ok) throw new Error(typeof result?.detail === 'string'
+        ? result.detail : 'Не удалось отправить запрос на отмену.')
+      if (result?.id !== id || result.status !== 'cancel_requested') {
+        throw new Error('Неожиданный ответ сервера. Обнови список бронирований.')
+      }
+      setServerBookings((items) => items?.map((item) => item.id === id
+        ? { ...item, status: result.status } : item))
+    } catch (error) {
+      throw new Error(error instanceof TypeError
+        ? 'Связь прервалась. Обнови список и проверь статус заявки.' : error.message, { cause: error })
+    } finally {
+      pendingCancellations.current.delete(id)
+    }
+  }
 
   const bookingsAvailable = Array.isArray(serverBookings)
   const allBookings = bookingsAvailable ? serverBookings : []
 
-  const now = Date.now()
   const query = search.trim().toLowerCase()
 
   const filteredBookings = allBookings
@@ -379,19 +182,12 @@ export default function AccountPage({ user, onGoToAfisha }) {
         new Date(first.startsAt).getTime() -
         new Date(second.startsAt).getTime()
 
-      return filter === 'upcoming' ? difference : -difference
+      return filter === 'past' || filter === 'cancelled'
+        ? -difference
+        : difference
     })
 
   const visibleBookings = filteredBookings.slice(0, visibleCount)
-
-  // После отмены сразу показываем новый статус, не перезагружая страницу.
-  function markCancelled(bookingId, status) {
-    setServerBookings((bookings) =>
-      bookings.map((booking) =>
-        booking.id === bookingId ? { ...booking, status } : booking
-      )
-    )
-  }
 
   function selectFilter(value) {
     setFilter(value)
@@ -428,6 +224,10 @@ export default function AccountPage({ user, onGoToAfisha }) {
           aria-labelledby="account-bookings-title"
         >
           <h2 id="account-bookings-title">Мои бронирования</h2>
+          <button type="button" className="button button-outline" disabled={loading}
+            onClick={() => setRetry((value) => value + 1)}>Обновить статусы</button>
+
+          {bookingsAvailable && loadError && <p role="status">{loadError} Показаны последние загруженные данные.</p>}
 
           {!bookingsAvailable ? (
             <div className="account-empty">
@@ -528,8 +328,8 @@ export default function AccountPage({ user, onGoToAfisha }) {
                     <BookingCard
                       key={booking.id}
                       booking={booking}
-                      now={now}
-                      onCancelled={markCancelled}
+                      group={getBookingGroup(booking, now)}
+                      onRequestCancellation={requestCancellation}
                     />
                   ))}
                 </div>

@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react'
+import './ScreeningPicker.css'
 
 export default function ScreeningPicker({
   movieId,
   initialDate,
   onSelectScreening,
+  refreshKey = 0,
+  isAdmin = false,
+  selectionDisabled = false,
 }) {
   const [selectedDay, setSelectedDay] = useState(initialDate)
   const [result, setResult] = useState(null)
@@ -39,18 +43,20 @@ export default function ScreeningPicker({
               item != null &&
               item.id != null &&
               typeof item.starts_at === 'string' &&
-              typeof item.hall_name === 'string'
+              typeof item.hall_name === 'string' &&
+              Number.isInteger(item.free_seats) && item.free_seats >= 0 &&
+              Number.isInteger(item.total_seats) && item.total_seats >= item.free_seats
           )
         ) {
           throw new Error('Формат сеансов отличается от ожидаемого.')
         }
 
         if (!controller.signal.aborted) {
-          setResult({ query, data })
+          setResult({ query, refreshKey, data })
         }
       } catch (error) {
         if (!controller.signal.aborted) {
-          setResult({ query, error: error.message })
+          setResult({ query, refreshKey, error: error.message })
         }
       }
     }
@@ -58,9 +64,9 @@ export default function ScreeningPicker({
     loadScreenings()
 
     return () => controller.abort()
-  }, [query, selectedDay])
+  }, [query, selectedDay, refreshKey])
 
-  const current = result?.query === query ? result : null
+  const current = result?.query === query && result.refreshKey === refreshKey ? result : null
 
   return (
     <section className="demo-note movie-schedule">
@@ -74,6 +80,7 @@ export default function ScreeningPicker({
       />
 
       <h3>Сеансы</h3>
+      {isAdmin && <p className="muted">Выберите сеанс для редактирования.</p>}
 
       {!selectedDay ? (
         <p>Выбери дату.</p>
@@ -85,37 +92,50 @@ export default function ScreeningPicker({
         <p>На этот день доступных сеансов нет.</p>
       ) : (
         <div className="screening-list">
-          {current.data.map((item) => {
-            // Сервер присылает число свободных мест для каждого сеанса.
-            const soldOut = item.free_seats === 0
-
-            return (
-              <button
-                key={item.id}
-                type="button"
-                className={`screening-button${soldOut ? ' is-sold-out' : ''}`}
-                disabled={soldOut}
-                onClick={() =>
-                  onSelectScreening({
-                    ...item,
-                    startsAt: item.starts_at,
-                    hall: item.hall_name,
-                  })
-                }
-              >
-                <strong>{item.starts_at.slice(11, 16)}</strong>
-                <span>{item.hall_name}</span>
-                <span>{item.price} ₽</span>
-                <span className="screening-seats">
-                  {soldOut
-                    ? 'Мест нет'
-                    : `Свободно: ${item.free_seats} из ${item.total_seats}`}
-                </span>
-              </button>
-            )
-          })}
+          {current.data.map((item) => (
+            <ScreeningButton
+              key={`${query}:${refreshKey}:${item.id}`}
+              screening={item}
+              isAdmin={isAdmin}
+              selectionDisabled={selectionDisabled}
+              onSelect={onSelectScreening}
+            />
+          ))}
         </div>
       )}
     </section>
+  )
+}
+
+function ScreeningButton({ screening, onSelect, isAdmin, selectionDisabled }) {
+  const soldOut = screening.free_seats === 0
+  const price = screening.price
+  const priceLabel = Number.isFinite(price) && price >= 0
+    ? `${price.toLocaleString('ru-RU')} ₽`
+    : 'Цена не указана'
+  const availabilityLabel = soldOut
+    ? 'Мест нет'
+    : `Свободно: ${screening.free_seats} из ${screening.total_seats}`
+
+  return (
+    <button
+      type="button"
+      className="screening-button screening-option"
+      disabled={selectionDisabled || (soldOut && !isAdmin)}
+      onClick={() => onSelect({
+        ...screening,
+        startsAt: screening.starts_at,
+        hall: screening.hall_name,
+      })}
+    >
+      <span className="screening-option__details">
+        <strong>{screening.starts_at.slice(11, 16)}</strong>
+        <span>{screening.hall_name}</span>
+      </span>
+      <span className="screening-option__details screening-option__summary">
+        <strong>{priceLabel}</strong>
+        <span aria-live="polite">{availabilityLabel}</span>
+      </span>
+    </button>
   )
 }

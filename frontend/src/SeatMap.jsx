@@ -18,6 +18,7 @@ async function fetchSeats(screeningId, signal) {
 
   const data = await response.json()
   if (!Array.isArray(data) || !data.every(seat =>
+    seat != null &&
     seat.id != null &&
     Number.isInteger(seat.row_number) &&
     Number.isInteger(seat.seat_number) &&
@@ -43,8 +44,8 @@ export default function SeatMap({
   const [selectedIds, setSelectedIds] = useState([])
   const [showReview, setShowReview] = useState(false)
   const [reload, setReload] = useState(0)
-  // Места, которые успел занять кто-то другой, пока мы оформляли бронь.
-  const [takenIds, setTakenIds] = useState([])
+  const [notice, setNotice] = useState('')
+  const [conflictIds, setConflictIds] = useState([])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -76,84 +77,75 @@ export default function SeatMap({
   }, [screening.id, reload])
 
   async function handleBooking({ screeningId, seatIds }) {
-  const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
+    const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
 
-  if (!token) {
-    throw new Error('Войдите в аккаунт для бронирования.')
-  }
-
-  let response
-
-  try {
-    response = await fetch('/api/bookings', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        screening_id: screeningId,
-        seat_ids: seatIds,
-      }),
-    })
-  } catch {
-    throw new Error(
-      'Соединение прервалось. Проверьте личный кабинет перед повторным бронированием.'
-    )
-  }
-
-  if (response.status === 401) {
-    if (sessionStorage.getItem(AUTH_TOKEN_KEY) === token) {
-      sessionStorage.removeItem(AUTH_TOKEN_KEY)
-      window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
+    if (!token) {
+      throw new Error('Войдите в аккаунт для бронирования.')
     }
 
-    throw new Error('Время входа истекло. Войдите ещё раз.')
-  }
-
-  if (response.status === 409) {
-    await showConflict(seatIds)
-    throw new Error('Одно из выбранных мест уже занято.')
-  }
-
-  const data = await response.json().catch(() => null)
-
-  if (!response.ok) {
-    throw new Error(
-      typeof data?.detail === 'string'
-        ? data.detail
-        : 'Не удалось оформить бронирование. Попробуйте ещё раз.'
-    )
-  }
-
-  if (!data?.id) {
-    throw new Error(
-      'Не удалось прочитать подтверждение. Проверьте личный кабинет перед повторным бронированием.'
-    )
-  }
-
-  return data
-}
-
-  // Сервер ответил 409: обновляем схему, показываем занятые места
-  // и оставляем выбранными те, что ещё свободны.
-  async function showConflict(seatIds) {
-    let freshSeats
+    let response
 
     try {
-      freshSeats = await fetchSeats(screening.id)
+      response = await fetch('/api/bookings', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${token}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          screening_id: screeningId,
+          seat_ids: seatIds,
+        }),
+      })
     } catch {
-      return // Оставляем ошибку на экране оформления: схема не обновилась.
+      throw new Error(
+        'Соединение прервалось. Проверьте личный кабинет перед повторным бронированием.'
+      )
     }
 
-    const occupied = new Set(
-      freshSeats.filter((seat) => seat.is_occupied).map((seat) => seat.id)
-    )
+    if (response.status === 401) {
+      if (sessionStorage.getItem(AUTH_TOKEN_KEY) === token) {
+        sessionStorage.removeItem(AUTH_TOKEN_KEY)
+        window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
+      }
 
-    setSeats(freshSeats)
-    setTakenIds(seatIds.filter((id) => occupied.has(id)))
-    setSelectedIds(seatIds.filter((id) => !occupied.has(id)))
+      throw new Error('Время входа истекло. Войдите ещё раз.')
+    }
+
+    if (response.status === 409) {
+      setConflictIds(seatIds)
+      setNotice(
+        'Одно из выбранных мест уже занято. После обновления схемы ' +
+        'в выборе останутся только свободные места. Проверьте выбор перед бронированием.'
+      )
+      refreshSeats()
+      throw new Error('Места изменились. Нужно проверить выбор.')
+    }
+
+    const data = await response.json().catch(() => null)
+
+    if (!response.ok) {
+      throw new Error(
+        typeof data?.detail === 'string'
+          ? data.detail
+          : 'Не удалось оформить бронирование. Попробуйте ещё раз.'
+      )
+    }
+
+    if (!data?.id) {
+      throw new Error(
+        'Не удалось прочитать подтверждение. Проверьте личный кабинет перед повторным бронированием.'
+      )
+    }
+
+    return data
+  }
+
+  function refreshSeats() {
     setShowReview(false)
+    setSeats(null)
+    setError('')
+    setReload((value) => value + 1)
   }
 
   function toggleSeat(id) {
@@ -164,14 +156,35 @@ export default function SeatMap({
     )
   }
 
-  if (error) return <p role="alert">{error}</p>
-  if (seats === null) return <p>Загружаем места…</p>
+  if (error) {
+    return (
+      <div>
+        {notice && <p role="status">{notice}</p>}
+        <p role="alert">{error}</p>
+        <button
+          type="button"
+          className="button button-outline"
+          onClick={refreshSeats}
+        >
+          Повторить загрузку мест
+        </button>
+      </div>
+    )
+  }
+  if (seats === null) {
+    return (
+      <div role="status">
+        {notice && <p>{notice}</p>}
+        <p>Загружаем места…</p>
+      </div>
+    )
+  }
   if (seats.length === 0) return <p>Для этого зала пока нет мест.</p>
 
   const rows = [...new Set(seats.map(seat => seat.row_number))]
   const selectedSeats = seats.filter(seat => selectedIds.includes(seat.id))
   const occupiedCount = seats.filter(seat => seat.is_occupied).length
-  const takenSeats = seats.filter(seat => takenIds.includes(seat.id))
+  const takenSeats = seats.filter(seat => conflictIds.includes(seat.id) && seat.is_occupied)
 
   if (showReview) {
     return (
@@ -185,13 +198,7 @@ export default function SeatMap({
         )}
         seatIds={selectedSeats.map((seat) => seat.id)}
         onBook={handleBooking}
-        onBack={() => {
-          setShowReview(false)
-          setSeats(null)
-          setError('')
-          setTakenIds([])
-          setReload((value) => value + 1)
-        }}
+        onBack={refreshSeats}
         onBookingDone={onBookingDone}
       />
     )
@@ -200,6 +207,7 @@ export default function SeatMap({
   return (
     <section className="seat-map">
       <h3>Выбор мест · {screening.hall}</h3>
+      {notice && <p role="status">{notice}</p>}
       <p className="muted">
         Свободно: {seats.length - occupiedCount} из {seats.length}
       </p>
@@ -227,7 +235,7 @@ export default function SeatMap({
             <button
               key={seat.id}
               type="button"
-              className={`seat${takenIds.includes(seat.id) ? ' seat-taken' : ''}`}
+              className={`seat${conflictIds.includes(seat.id) && seat.is_occupied ? ' seat-taken' : ''}`}
               disabled={seat.is_occupied}
               aria-pressed={selectedIds.includes(seat.id)}
               aria-label={`Ряд ${row}, место ${seat.seat_number}${
@@ -255,7 +263,11 @@ export default function SeatMap({
         type="button"
         className="button button-primary booking-next"
         disabled={selectedIds.length === 0}
-        onClick={() => setShowReview(true)}
+        onClick={() => {
+          setNotice('')
+          setConflictIds([])
+          setShowReview(true)
+        }}
       >
         Перейти к бронированию →
       </button>
