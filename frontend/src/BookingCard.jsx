@@ -30,7 +30,7 @@ export default function BookingCard({ booking, group, onRequestCancellation }) {
     typeof onRequestCancellation === 'function'
 
   const isPastActive =
-    group === 'past' && booking.status === 'active'
+    group === 'past' && ['active', 'cancel_requested'].includes(booking.status)
 
   const displayStatus = isPastActive ? 'past' : booking.status
 
@@ -49,8 +49,8 @@ export default function BookingCard({ booking, group, onRequestCancellation }) {
     try {
       await onRequestCancellation(booking.id)
       setConfirming(false)
-    } catch {
-      setError('Не удалось отправить запрос на отмену. Попробуй ещё раз.')
+    } catch (error) {
+      setError(error.message || 'Не удалось отправить запрос на отмену. Попробуй ещё раз.')
     } finally {
       setBusy(false)
     }
@@ -105,8 +105,9 @@ export default function BookingCard({ booking, group, onRequestCancellation }) {
 
       {booking.status === 'cancel_requested' && (
         <p className="muted">
-          Запрос на отмену отправлен администратору.
-          До подтверждения отмены места остаются за тобой.
+          {group === 'upcoming'
+            ? 'Запрос на отмену отправлен администратору. До подтверждения отмены места остаются за тобой.'
+            : 'Администратор не подтвердил отмену до начала сеанса. Бронь осталась действующей; после сеанса её завершит администратор.'}
         </p>
       )}
 
@@ -203,7 +204,7 @@ export default function BookingCard({ booking, group, onRequestCancellation }) {
       {canCancel && (
         confirming ? (
           <div className="account-cancel">
-            <p>Отправить запрос на отмену брони №{booking.id}?</p>
+            <p>Отправить запрос на отмену брони №{booking.id}? Места освободятся только после подтверждения администратором.</p>
 
             <div className="account-actions">
               <button

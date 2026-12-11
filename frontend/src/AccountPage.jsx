@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { AUTH_TOKEN_KEY } from './AuthDialog'
+import { useEffect, useRef, useState } from 'react'
+import { AUTH_TOKEN_KEY, AUTH_CHANGED_EVENT } from './AuthDialog'
 import './AccountPage.css'
 import BookingCard from './BookingCard'
 import { getBookingGroup } from './bookingStatus'
@@ -15,7 +15,6 @@ const FILTERS = [
 
 export default function AccountPage({
   user,
-  onRequestCancellation,
   onGoToAfisha,
 }) {
   const [filter, setFilter] = useState('upcoming')
@@ -26,6 +25,8 @@ export default function AccountPage({
   const [loadError, setLoadError] = useState('')
   const [retry, setRetry] = useState(0)
   const [now, setNow] = useState(Date.now)
+  const pendingCancellations = useRef(new Set())
+  const mutationVersion = useRef(0)
 
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
@@ -35,11 +36,14 @@ export default function AccountPage({
   useEffect(() => {
     const controller = new AbortController()
 
-    setLoading(true)
-    setLoadError('')
-    setServerBookings(null)
-
-    async function loadBookings() {
+    let inFlight = false
+    async function loadBookings(silent = false) {
+      await Promise.resolve()
+      if (controller.signal.aborted || inFlight || pendingCancellations.current.size) return
+      inFlight = true
+      const version = mutationVersion.current
+      if (!silent) setLoading(true)
+      setLoadError('')
       try {
         const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
 
@@ -93,7 +97,7 @@ export default function AccountPage({
           })),
         }))
 
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && version === mutationVersion.current) {
           setServerBookings(preparedBookings)
         }
       } catch (error) {
@@ -105,6 +109,7 @@ export default function AccountPage({
           )
         }
       } finally {
+        inFlight = false
         if (!controller.signal.aborted) {
           setLoading(false)
         }
@@ -113,8 +118,51 @@ export default function AccountPage({
 
     loadBookings()
 
-    return () => controller.abort()
+    const refresh = () => {
+      if (document.visibilityState === 'visible') loadBookings(true)
+    }
+    const timer = window.setInterval(refresh, 10000)
+    window.addEventListener('focus', refresh)
+    document.addEventListener('visibilitychange', refresh)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refresh)
+      document.removeEventListener('visibilitychange', refresh)
+    }
   }, [user.id, retry])
+
+  async function requestCancellation(id) {
+    if (pendingCancellations.current.has(id)) return
+    pendingCancellations.current.add(id)
+    mutationVersion.current += 1
+    try {
+      const token = sessionStorage.getItem(AUTH_TOKEN_KEY)
+      if (!token) throw new Error('Войди в аккаунт заново.')
+      const response = await fetch(`/api/bookings/${id}/cancel`, {
+        method: 'PATCH',
+        headers: { Authorization: `Bearer ${token}` },
+      })
+      const result = await response.json().catch(() => null)
+      if (response.status === 401) {
+        sessionStorage.removeItem(AUTH_TOKEN_KEY)
+        window.dispatchEvent(new Event(AUTH_CHANGED_EVENT))
+        throw new Error('Время входа истекло. Войди ещё раз.')
+      }
+      if (!response.ok) throw new Error(typeof result?.detail === 'string'
+        ? result.detail : 'Не удалось отправить запрос на отмену.')
+      if (result?.id !== id || result.status !== 'cancel_requested') {
+        throw new Error('Неожиданный ответ сервера. Обнови список бронирований.')
+      }
+      setServerBookings((items) => items?.map((item) => item.id === id
+        ? { ...item, status: result.status } : item))
+    } catch (error) {
+      throw new Error(error instanceof TypeError
+        ? 'Связь прервалась. Обнови список и проверь статус заявки.' : error.message, { cause: error })
+    } finally {
+      pendingCancellations.current.delete(id)
+    }
+  }
 
   const bookingsAvailable = Array.isArray(serverBookings)
   const allBookings = bookingsAvailable ? serverBookings : []
@@ -176,6 +224,10 @@ export default function AccountPage({
           aria-labelledby="account-bookings-title"
         >
           <h2 id="account-bookings-title">Мои бронирования</h2>
+          <button type="button" className="button button-outline" disabled={loading}
+            onClick={() => setRetry((value) => value + 1)}>Обновить статусы</button>
+
+          {bookingsAvailable && loadError && <p role="status">{loadError} Показаны последние загруженные данные.</p>}
 
           {!bookingsAvailable ? (
             <div className="account-empty">
@@ -277,7 +329,7 @@ export default function AccountPage({
                       key={booking.id}
                       booking={booking}
                       group={getBookingGroup(booking, now)}
-                      onRequestCancellation={onRequestCancellation}
+                      onRequestCancellation={requestCancellation}
                     />
                   ))}
                 </div>
