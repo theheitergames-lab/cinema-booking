@@ -224,10 +224,12 @@ export default function AccountPage({
           aria-labelledby="account-bookings-title"
         >
           <h2 id="account-bookings-title">Мои бронирования</h2>
-          <button type="button" className="button button-outline" disabled={loading}
-            onClick={() => setRetry((value) => value + 1)}>Обновить статусы</button>
 
-          {bookingsAvailable && loadError && <p role="status">{loadError} Показаны последние загруженные данные.</p>}
+          {bookingsAvailable && loadError && <div role="status">
+            <p>{loadError} Показаны последние загруженные данные.</p>
+            <button type="button" className="button button-outline" disabled={loading}
+              onClick={() => setRetry((value) => value + 1)}>Повторить</button>
+          </div>}
 
           {!bookingsAvailable ? (
             <div className="account-empty">

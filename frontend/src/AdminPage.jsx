@@ -433,9 +433,8 @@ function ScreeningForm({
 
       {screening && (
         <p className="muted admin-hint">
-          Фильм сохраняется. Зал можно сменить, если нет действующих бронирований
-          и пересечения расписания. Новая цена действует только
-          для новых броней — стоимость уже оформленных не меняется.
+          Зал можно сменить, если нет действующих броней и пересечений в расписании.
+          Новая цена применяется только к новым бронированиям.
         </p>
       )}
 
@@ -490,6 +489,8 @@ export default function AdminPage() {
   const [tab, setTab] = useState('movies')
   const [modal, setModal] = useState(null)
   const [notice, setNotice] = useState('')
+  const [deleteError, setDeleteError] = useState('')
+  const [refreshError, setRefreshError] = useState('')
   const [search, setSearch] = useState('')
   const [movieId, setMovieId] = useState('')
   const [date, setDate] = useState('')
@@ -562,6 +563,45 @@ export default function AdminPage() {
 
     return () => controller.abort()
   }, [retry])
+
+  // Refresh requests without replacing forms or interrupting a save.
+  useEffect(() => {
+    if (busy || modal || loading || loadError) return
+    const controller = new AbortController()
+    let inFlight = false
+    async function refreshBookings() {
+      if (inFlight || saving.current || document.visibilityState !== 'visible') return
+      inFlight = true
+      try {
+        const items = await adminRequest('bookings', { signal: controller.signal })
+        if (controller.signal.aborted) return
+        const bookings = items.map((item) => ({
+          ...item,
+          screeningId: String(item.screening_id),
+          viewer: item.user_name,
+          email: item.user_email,
+          seats: item.seats.map((seat) => ({ row: seat.row_number, number: seat.seat_number })),
+        }))
+        setData((previous) => ({ ...previous, bookings }))
+        setRefreshError('')
+      } catch {
+        if (!controller.signal.aborted) {
+          setRefreshError('Не удалось обновить бронирования. Показаны последние загруженные данные.')
+        }
+      } finally {
+        inFlight = false
+      }
+    }
+    const timer = window.setInterval(refreshBookings, 10000)
+    window.addEventListener('focus', refreshBookings)
+    document.addEventListener('visibilitychange', refreshBookings)
+    return () => {
+      controller.abort()
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshBookings)
+      document.removeEventListener('visibilitychange', refreshBookings)
+    }
+  }, [busy, modal, loading, loadError, retry])
 
   const { movies, halls, screenings, bookings } = data
   const query = search.trim().toLowerCase()
@@ -780,17 +820,15 @@ export default function AdminPage() {
     )
   }
 
-  async function removeItem(path, question) {
-    if (!window.confirm(question)) return
+  function removeItem(path, question) {
+    setDeleteError('')
+    setModal({ type: 'delete', path, question })
+  }
 
-    const error = await save(
-      path,
-      'DELETE',
-      null,
-      'Удалено.'
-    )
-
-    if (error) window.alert(error)
+  async function confirmDelete() {
+    setDeleteError('')
+    const error = await save(modal.path, 'DELETE', null, 'Удалено.')
+    if (error) setDeleteError(error)
   }
 
   // PATCH /admin/bookings/{id}/status: cancelled — до начала сеанса,
@@ -852,6 +890,7 @@ export default function AdminPage() {
         Обновить данные
       </button>
 
+      {refreshError && <p className="admin-error" role="status">{refreshError}</p>}
       {loading && <p role="status">Загрузка…</p>}
 
       {loadError && (
@@ -1286,6 +1325,19 @@ export default function AdminPage() {
             </button>
           )}
         </section>
+      )}
+
+      {modal?.type === 'delete' && (
+        <AdminDialog title="Подтверждение удаления" onClose={closeModal}>
+          <p>{modal.question}</p>
+          {deleteError && <p className="admin-error" role="alert">{deleteError}</p>}
+          <div className="admin-actions">
+            <button type="button" className="button button-outline" disabled={busy}
+              onClick={closeModal} autoFocus>Назад</button>
+            <button type="button" className="button button-primary" disabled={busy}
+              onClick={confirmDelete}>{busy ? 'Удаление…' : 'Удалить'}</button>
+          </div>
+        </AdminDialog>
       )}
 
       {modal?.type === 'movie' && (
