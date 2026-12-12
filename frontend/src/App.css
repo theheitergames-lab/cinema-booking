@@ -109,7 +109,6 @@ h2 {
   position: relative;
   overflow: hidden;
   isolation: isolate;
-  background-image: url('/images/hogwarts.png');
   background-size: cover;
   background-position: center top;
   background-repeat: no-repeat;

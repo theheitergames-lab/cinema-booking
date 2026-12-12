@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './App.css'
 import Afisha from './Afisha'
 import Hero from './Hero'
@@ -37,6 +37,7 @@ function App() {
   const [authRetry, setAuthRetry] = useState(0)
   const [page, setPage] = useState('home')
   const [scrollTarget, setScrollTarget] = useState(null)
+  const lastScrollTarget = useRef(null)
 
   useEffect(() => {
     let controller
@@ -112,9 +113,11 @@ function App() {
     if (page !== 'home') return
 
     const controller = new AbortController()
-    setMoviesStatus('loading')
 
     async function loadMovies() {
+      await Promise.resolve()
+      if (controller.signal.aborted) return
+      setMoviesStatus('loading')
       try {
         const response = await fetch('/api/movies', {
           signal: controller.signal,
@@ -147,7 +150,8 @@ function App() {
   }, [page, scheduleVersion])
 
   useEffect(() => {
-    if (page !== 'home' || !scrollTarget) return
+    if (page !== 'home' || !scrollTarget || lastScrollTarget.current === scrollTarget) return
+    lastScrollTarget.current = scrollTarget
 
     if (scrollTarget.id === 'top') {
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -158,7 +162,6 @@ function App() {
       })
     }
 
-    setScrollTarget(null)
   }, [page, scrollTarget])
 
   function goToHome(event, sectionId = 'top') {
